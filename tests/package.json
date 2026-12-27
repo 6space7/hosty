@@ -1,0 +1,6 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": { "e2e": "node e2e/run.mjs", "ui": "node ui.mjs", "bench": "node bench.mjs" },
+  "devDependencies": { "axe-core": "^4.11.0", "playwright-core": "^1.66.1" }
+}

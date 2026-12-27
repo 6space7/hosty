@@ -1,0 +1,13 @@
+services:
+  grafana:
+    image: grafana/grafana:latest
+    restart: unless-stopped
+    expose: ["3000"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      GF_SERVER_ROOT_URL: ${HOSTY_PUBLIC_URL}
+    volumes:
+      - data:/var/lib/grafana
+
+volumes:
+  data:

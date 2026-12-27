@@ -1,0 +1,15 @@
+{
+  "name": "Grafana",
+  "description": "Dashboards for metrics, logs and traces",
+  "category": "Monitoring",
+  "website": "https://grafana.com",
+  "service": "grafana",
+  "port": 3000,
+  "variables": [
+    {
+      "key": "ADMIN_PASSWORD",
+      "generate": 20,
+      "description": "Password of the admin user"
+    }
+  ]
+}

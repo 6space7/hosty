@@ -1,0 +1,14 @@
+{
+  "name": "WordPress",
+  "description": "The most widely used content management system",
+  "category": "Content",
+  "website": "https://wordpress.org",
+  "service": "wordpress",
+  "port": 80,
+  "variables": [
+    {
+      "key": "DB_PASSWORD",
+      "generate": 28
+    }
+  ]
+}

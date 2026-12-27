@@ -1,0 +1,27 @@
+{
+  "name": "Directus",
+  "description": "Headless CMS and data platform for SQL databases",
+  "category": "Content",
+  "website": "https://directus.io",
+  "service": "directus",
+  "port": 8055,
+  "variables": [
+    {
+      "key": "DB_PASSWORD",
+      "generate": 28
+    },
+    {
+      "key": "SECRET",
+      "generate": 40
+    },
+    {
+      "key": "ADMIN_EMAIL",
+      "default": "admin@example.com",
+      "description": "First administrator"
+    },
+    {
+      "key": "ADMIN_PASSWORD",
+      "generate": 20
+    }
+  ]
+}

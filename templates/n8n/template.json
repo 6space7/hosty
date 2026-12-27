@@ -1,0 +1,20 @@
+{
+  "name": "n8n",
+  "description": "Workflow automation with hundreds of integrations",
+  "category": "Automation",
+  "website": "https://n8n.io",
+  "service": "n8n",
+  "port": 5678,
+  "variables": [
+    {
+      "key": "N8N_ENCRYPTION_KEY",
+      "generate": 32,
+      "description": "Protects stored credentials; keep it when moving"
+    },
+    {
+      "key": "GENERIC_TIMEZONE",
+      "default": "UTC",
+      "description": "Time zone for schedules"
+    }
+  ]
+}

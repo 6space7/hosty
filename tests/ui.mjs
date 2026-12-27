@@ -1,0 +1,227 @@
+// Walks through the dashboard in a browser: node tests/ui.mjs   (after npm install in tests/)
+// Uses the installed Chrome, or a Playwright server when PLAYWRIGHT_WS is set.
+import { readFileSync, rmSync, mkdirSync } from "node:fs";
+import { createRequire } from "node:module";
+import { chromium } from "playwright-core";
+import { Forge, Hosty, check, cleanup, dockerApp, equal, run, web, BIN } from "./e2e/lib.mjs";
+
+const axe = readFileSync(createRequire(import.meta.url).resolve("axe-core/axe.min.js"), "utf8");
+const h = new Hosty();
+const f = new Forge();
+const problems = [];
+let browser;
+let page;
+const step = async (name, fn) => {
+  const t = Date.now();
+  await fn();
+  console.log(`  ok    ${name} (${((Date.now() - t) / 1000).toFixed(1)}s)`);
+};
+const button = (name, scope = page) => scope.getByRole("button", { name, exact: true });
+const link = (name, scope = page) => scope.getByRole("link", { name, exact: true });
+const field = (name, scope = page) => scope.getByLabel(name, { exact: true });
+const heading = (name) => page.getByRole("heading", { name, exact: true }).waitFor();
+
+/** The least favourable colour of each backdrop, because axe cannot judge text over a gradient. */
+const WORST = { modern: { dark: "#26282d", light: "#eceef1" }, focus: { dark: "#153c41", light: "#c5ebe7" }, ledger: { dark: "#000", light: "#fff" } };
+/** Fails on WCAG A and AA violations and on content wider than the screen. */
+async function audit(where) {
+  await page.evaluate((worst) => {
+    const root = document.documentElement;
+    root.style.setProperty("--backdrop", worst[root.dataset.style][root.classList.contains("dark") ? "dark" : "light"]);
+  }, WORST);
+  await page.evaluate((source) => window.axe ?? (0, eval)(source), axe);
+  const found = await page.evaluate(() => window.axe.run(document, { runOnly: ["wcag2a", "wcag2aa", "wcag21aa"] }));
+  for (const v of found.violations) problems.push(`${where}: ${v.id}: ${v.nodes.slice(0, 3).map((n) => n.target.join(" ") + " " + (n.any[0]?.message ?? "")).join(" | ")}`);
+  const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  if (wide > 0) problems.push(`${where}: ${wide}px wider than the screen`);
+}
+
+await cleanup();
+try {
+  await f.start();
+  f.commit("acme/shop", { ...dockerApp("one"), ".env.example": "GREETING=hello\n" }, "Open the shop");
+  await h.start();
+  const { stdout } = await run(BIN, ["setup-url"], { env: h.env });
+  browser = process.env.PLAYWRIGHT_WS ? await chromium.connect(process.env.PLAYWRIGHT_WS, { exposeNetwork: "<loopback>" }) : await chromium.launch({ channel: "chrome" });
+  // The page has a strict content security policy; only the audit script needs it lifted.
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, bypassCSP: true, colorScheme: "light" });
+  await context.addInitScript(() => { localStorage.theme ??= "light"; }); // the default is dark, which has its own pass below
+  context.setDefaultTimeout(15_000);
+  page = await context.newPage();
+  page.on("pageerror", (e) => problems.push(`script error on ${page.url()}: ${e.message}`));
+  page.on("console", (m) => m.type() === "error" && !/40[013]/.test(m.text()) && problems.push(`console on ${page.url()}: ${m.text()}`));
+
+  await step("create the first account", async () => {
+    await page.goto(`${h.base}/setup${new URL(stdout.trim()).search}`);
+    await audit("setup");
+    await field("Name").fill("Ada");
+    await field("Email").fill("ada@example.com");
+    await field("Password").fill("correct horse battery");
+    await button("Create account").click();
+    await heading("Projects");
+    await audit("empty dashboard");
+  });
+
+  await step("deploy a repository", async () => {
+    await link("New project").first().click();
+    await field("Name").fill("Shop");
+    await button("Continue").click();
+    await link("Git repository Builds your code and redeploys when you push").click();
+    await field("Public repository").fill(f.cloneUrl("acme/shop"));
+    await button("Continue").click();
+    await page.getByText("Builds with your Dockerfile").waitFor();
+    equal(await field("Name").inputValue(), "shop", "suggested name");
+    equal(await field("Name of variable 1").inputValue(), "GREETING", "variables from the example file");
+    equal(await field("Branch").inputValue(), "main", "detected branch");
+    await field("Value of variable 1").fill("hi");
+    await audit("review");
+    await button("Deploy").click();
+    await heading("Log");
+    await link("Visit").waitFor({ timeout: 180_000 });
+    await page.getByText("Switching traffic").first().waitFor();
+    await audit("deployment");
+  });
+
+  await step("inspect the service", async () => {
+    await link("shop").first().click();
+    await heading("Logs");
+    await audit("service");
+    for (const [tab, wait] of [["Deployments", "Open the shop"], ["Variables", "GREETING"], ["Domains", "Generated"], ["Logs", "listening one"], ["Metrics", "CPU"], ["Backups", "Nothing to back up"], ["Settings", "Delete service"]]) {
+      await link(tab, page.getByLabel("Sections")).click();
+      await page.getByText(wait, { exact: true }).first().waitFor({ timeout: 90_000 }); // charts need two measurements, 30 s apart
+      await audit(tab);
+    }
+  });
+
+  await step("change a variable and add a domain", async () => {
+    await link("Variables", page.getByLabel("Sections")).click();
+    await button("Add variables").click();
+    await audit("variables dialog");
+    await field("Name of variable 1").focus();
+    await page.evaluate(() => {
+      const data = new DataTransfer();
+      data.setData("text", "A=1\nB=\"two words\"\n");
+      document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+    });
+    equal(await field("Value of variable 2").inputValue(), "two words", "pasted .env");
+    await button("Save").click();
+    await button("B").waitFor();
+    await link("Domains", page.getByLabel("Sections")).click();
+    await button("Add domain").click();
+    await field("Domain").fill("not a domain");
+    await button("Add domain", page.getByRole("dialog")).click();
+    await page.getByText("Enter a domain such as app.example.com").waitFor();
+    await field("Domain").fill("shop.test.example");
+    await button("Add domain", page.getByRole("dialog")).click();
+    await page.getByText("It does not resolve yet.").waitFor();
+    await audit("unresolved domain");
+  });
+
+  await step("release a second version and roll back", async () => {
+    f.commit("acme/shop", dockerApp("two"), "Second version");
+    await button("Deploy").click();
+    await heading("Second version");
+    await link("Visit").waitFor({ timeout: 180_000 });
+    const [project] = (await page.evaluate(() => fetch("/api/v1/projects").then((r) => r.json())));
+    const host = project.services[0].domains.find((d) => d.generated).host;
+    equal((await web(host)).body, "two", "second version is live");
+    await link("Deployments").first().click();
+    await link("Open the shop").click();
+    await button("Roll back").click();
+    await audit("confirmation");
+    await button("Roll back", page.getByRole("alertdialog")).click();
+    await page.getByText("Rollback", { exact: true }).waitFor();
+    await link("Visit").waitFor({ timeout: 60_000 });
+    equal((await web(host)).body, "one", "first version is back");
+  });
+
+  await step("find things with the keyboard", async () => {
+    await page.keyboard.press("Control+k");
+    await page.keyboard.type("shop logs");
+    await page.keyboard.press("Enter");
+    await page.waitForURL(/\/s\/.*\/logs$/);
+    await page.keyboard.press("Tab");
+    equal(await page.evaluate(() => document.activeElement?.textContent), "Skip to content", "first tab stop");
+  });
+
+  await step("manage a token and users", async () => {
+    await page.goto(`${h.base}/settings/tokens`);
+    await field("Name").fill("laptop");
+    await button("Create token").click();
+    await page.getByText("Copy your token now. It is not shown again.").waitFor();
+    await audit("tokens");
+    await page.goto(`${h.base}/settings/users`);
+    await field("Name").fill("Vic");
+    await field("Email").fill("vic@example.com");
+    await field("Password").fill("a viewer password");
+    await field("Role").selectOption("viewer");
+    await button("Add user").click();
+    await page.getByText("vic@example.com").waitFor();
+    await audit("users");
+  });
+
+  await step("switch between the three themes", async () => {
+    const service = await page.evaluate(() => fetch("/api/v1/projects").then((r) => r.json()).then((p) => p[0].services[0]));
+    for (const [name, style] of [["Focus", "focus"], ["Ledger", "ledger"], ["Modern", "modern"]]) {
+      for (const mode of ["Dark", "Light"]) {
+        await page.goto(`${h.base}/settings/appearance`);
+        await page.getByText(name, { exact: true }).last().click();
+        await button(mode).click();
+        await page.reload();
+        equal(await page.evaluate(() => document.documentElement.dataset.style + document.documentElement.classList.contains("dark")), `${style}${mode === "Dark"}`, "the choice survives a reload");
+        for (const path of ["/settings/appearance", "/", "/p/shop", `/s/${service.id}`, `/d/${service.active_deployment_id}`, "/servers", "/p/shop/new?type=database"]) {
+          if (path !== "/settings/appearance") await page.goto(h.base + path);
+          await page.getByRole("heading", { level: 1 }).waitFor();
+          await page.waitForLoadState("networkidle", { timeout: 1000 }).catch(() => {});
+          await audit(`${path} (${style}, ${mode})`);
+        }
+      }
+    }
+    // Modern shows the selected service beside the list and opens it from there.
+    await page.goto(`${h.base}/p/shop`);
+    await page.getByRole("main").getByRole("link", { name: "shop", exact: true }).click();
+    await page.waitForURL(/service=shop/);
+    await page.getByLabel("Details").getByRole("link", { name: "shop", exact: true }).click();
+    await page.waitForURL(/\/s\//);
+  });
+
+  await step("check remaining pages, dark and on a phone", async () => {
+    await page.evaluate(() => { localStorage.theme = "dark"; });
+    await page.setViewportSize({ width: 390, height: 844 });
+    for (const path of ["/", "/p/shop", "/p/shop/new", "/p/shop/new?type=database", "/p/shop/new?type=compose", "/p/shop/new?type=upload", "/p/shop/new?type=image", "/p/shop/new?template=ghost", "/p/shop/deployments", "/p/shop/domains", "/p/shop/variables", "/p/shop/logs", "/p/shop/metrics", "/p/shop/settings", "/servers", "/activity", "/templates", "/settings", "/settings/appearance", "/settings/account", "/settings/git", "/settings/registries", "/settings/storage"]) {
+      await page.goto(h.base + path);
+      await page.getByRole("heading", { level: 1 }).waitFor();
+      await page.waitForLoadState("networkidle", { timeout: 1500 }).catch(() => {}); // live updates keep a connection open
+      await audit(`${path} (phone, dark)`);
+    }
+  });
+
+  await step("a viewer cannot change anything", async () => {
+    await context.clearCookies();
+    await page.goto(`${h.base}/p/shop`);
+    await heading("Sign in to Hosty");
+    await audit("sign in");
+    await field("Email").fill("vic@example.com");
+    await field("Password").fill("a viewer password");
+    await button("Sign in").click();
+    await heading("Shop");
+    equal(await link("Add service").count(), 0, "no way to add services");
+    await page.getByRole("main").getByRole("link", { name: "shop", exact: true }).click();
+    await heading("Details");
+    equal(await button("Deploy").count(), 0, "no way to deploy");
+  });
+  check(problems.length === 0, `${problems.length} problems:\n  ${[...new Set(problems)].join("\n  ")}`);
+} catch (e) {
+  process.exitCode = 1;
+  console.log(`  FAIL  ${e.stack}`);
+  if (problems.length) console.log([...new Set(problems)].join("\n"));
+  mkdirSync("target", { recursive: true });
+  await page?.screenshot({ path: "target/ui-failure.png" }).catch(() => {});
+} finally {
+  await browser?.close();
+  f.stop();
+  await h.kill();
+  await cleanup();
+  rmSync(h.dir, { recursive: true, force: true });
+}
+process.exit();

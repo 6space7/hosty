@@ -1,0 +1,14 @@
+{
+  "name": "Metabase",
+  "description": "Business intelligence and dashboards",
+  "category": "Analytics",
+  "website": "https://www.metabase.com",
+  "service": "metabase",
+  "port": 3000,
+  "variables": [
+    {
+      "key": "DB_PASSWORD",
+      "generate": 28
+    }
+  ]
+}

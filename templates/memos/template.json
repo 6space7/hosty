@@ -1,0 +1,9 @@
+{
+  "name": "Memos",
+  "description": "Quick notes with Markdown, in one small binary",
+  "category": "Productivity",
+  "website": "https://usememos.com",
+  "service": "memos",
+  "port": 5230,
+  "variables": []
+}

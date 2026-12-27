@@ -1,0 +1,9 @@
+{
+  "name": "Adminer",
+  "description": "Browse and edit databases on the project network",
+  "category": "Development",
+  "website": "https://www.adminer.org",
+  "service": "adminer",
+  "port": 8080,
+  "variables": []
+}

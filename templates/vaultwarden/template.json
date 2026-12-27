@@ -1,0 +1,15 @@
+{
+  "name": "Vaultwarden",
+  "description": "Password manager compatible with Bitwarden apps",
+  "category": "Security",
+  "website": "https://github.com/dani-garcia/vaultwarden",
+  "service": "vaultwarden",
+  "port": 80,
+  "variables": [
+    {
+      "key": "SIGNUPS_ALLOWED",
+      "default": "true",
+      "description": "Set to false after creating your account"
+    }
+  ]
+}

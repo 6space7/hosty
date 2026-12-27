@@ -1,0 +1,17 @@
+services:
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:latest
+    restart: unless-stopped
+    expose: ["5678"]
+    environment:
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY}
+      GENERIC_TIMEZONE: ${GENERIC_TIMEZONE}
+      WEBHOOK_URL: ${HOSTY_PUBLIC_URL}
+      N8N_EDITOR_BASE_URL: ${HOSTY_PUBLIC_URL}
+      N8N_PROXY_HOPS: 1
+      N8N_SECURE_COOKIE: "false"
+    volumes:
+      - data:/home/node/.n8n
+
+volumes:
+  data:

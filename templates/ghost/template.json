@@ -1,0 +1,14 @@
+{
+  "name": "Ghost",
+  "description": "Publishing platform for blogs and newsletters",
+  "category": "Content",
+  "website": "https://ghost.org",
+  "service": "ghost",
+  "port": 2368,
+  "variables": [
+    {
+      "key": "DB_PASSWORD",
+      "generate": 28
+    }
+  ]
+}

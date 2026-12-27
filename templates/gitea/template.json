@@ -1,0 +1,9 @@
+{
+  "name": "Gitea",
+  "description": "Lightweight Git hosting with issues and CI",
+  "category": "Development",
+  "website": "https://about.gitea.com",
+  "service": "gitea",
+  "port": 3000,
+  "variables": []
+}

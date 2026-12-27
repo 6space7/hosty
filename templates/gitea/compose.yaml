@@ -1,0 +1,13 @@
+services:
+  gitea:
+    image: gitea/gitea:1
+    restart: unless-stopped
+    expose: ["3000"]
+    environment:
+      GITEA__server__ROOT_URL: ${HOSTY_PUBLIC_URL}
+      GITEA__database__DB_TYPE: sqlite3
+    volumes:
+      - data:/data
+
+volumes:
+  data:

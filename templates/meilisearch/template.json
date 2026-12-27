@@ -1,0 +1,15 @@
+{
+  "name": "Meilisearch",
+  "description": "Fast, typo-tolerant search engine",
+  "category": "Development",
+  "website": "https://www.meilisearch.com",
+  "service": "meilisearch",
+  "port": 7700,
+  "variables": [
+    {
+      "key": "MEILI_MASTER_KEY",
+      "generate": 32,
+      "description": "API master key"
+    }
+  ]
+}

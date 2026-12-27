@@ -1,0 +1,10 @@
+services:
+  memos:
+    image: neosmemo/memos:stable
+    restart: unless-stopped
+    expose: ["5230"]
+    volumes:
+      - data:/var/opt/memos
+
+volumes:
+  data:

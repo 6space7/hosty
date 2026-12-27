@@ -1,0 +1,13 @@
+services:
+  vaultwarden:
+    image: vaultwarden/server:latest-alpine
+    restart: unless-stopped
+    expose: ["80"]
+    environment:
+      DOMAIN: ${HOSTY_PUBLIC_URL}
+      SIGNUPS_ALLOWED: ${SIGNUPS_ALLOWED}
+    volumes:
+      - data:/data
+
+volumes:
+  data:
