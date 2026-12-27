@@ -1,7 +1,7 @@
 // Usage: node tests/e2e/run.mjs [suite …]      KEEP=1 leaves everything running afterwards.
 import { rmSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Hosty, cleanup } from "./lib.mjs";
+import { Hosty, NS, cleanup, docker, run } from "./lib.mjs";
 import * as suites from "./suites.mjs";
 
 // Recovery kills Hosty. Releases counts dropped requests, and domains added by other suites reload the proxy.
@@ -34,6 +34,8 @@ try {
 if (failed) {
   console.log("\nLast lines of the Hosty log:");
   console.log(readFileSync(join(h.dir, "hosty.log"), "utf8").split("\n").slice(-25).join("\n"));
+  const proxy = (await docker("ps", "-q", "--filter", `label=hosty.managed=${NS}`, "--filter", "label=hosty.role=proxy")).trim();
+  if (proxy) console.log("Last lines of the proxy log:\n" + (await run("docker", ["logs", "--tail", "30", proxy])).stderr);
 }
 if (process.env.KEEP) {
   console.log(`\nStill running: ${h.base}\ntoken ${h.token}\npid ${h.child.pid}\ndata ${h.dir}`);

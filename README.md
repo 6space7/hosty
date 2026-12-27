@@ -44,10 +44,10 @@ The installer adds Docker if it is missing, starts Hosty as a service, and print
 
 | | |
 |---|---|
-| Memory when idle | 6 MB |
-| Memory with 5 running services | 7 MB |
-| CPU when idle | 0.1% of one core |
-| Binary, dashboard included | 7.3 MB |
+| Memory when idle | 7 MB |
+| Memory with 5 running services | 8 MB |
+| CPU when idle | under 0.2% of one core |
+| Binary, dashboard included | 8.5 MB |
 
 Measured on x86_64 with `node tests/bench.mjs`. This is the Hosty process itself. The Caddy proxy, Docker and your applications come on top, and builds use memory while they run.
 

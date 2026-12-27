@@ -24,6 +24,8 @@ impl Db {
             "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;
              PRAGMA busy_timeout=5000; PRAGMA cache_size=-1024; PRAGMA journal_size_limit=4194304;",
         )?;
+        // More than the default of 16, or common pages would parse their queries again each time.
+        conn.set_prepared_statement_cache_capacity(128);
         Self::migrate(conn)
     }
 

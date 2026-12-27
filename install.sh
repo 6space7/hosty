@@ -147,8 +147,13 @@ systemctl daemon-reload
 systemctl enable hosty >/dev/null 2>&1
 systemctl restart hosty
 
-port=$(sed -n 's/^HOSTY_LISTEN=.*:\([0-9]*\)$/\1/p' "$ENV_FILE")
-healthy() { curl -fsS -o /dev/null --max-time 2 "http://127.0.0.1:${port:-8787}/api/v1/health" 2>/dev/null; }
+listen=$(sed -n 's/^HOSTY_LISTEN=//p' "$ENV_FILE" | tail -n 1)
+port=${listen##*:}
+case "${listen%:*}" in
+  "" | 0.0.0.0 | "[::]") host=127.0.0.1 ;;
+  *) host=${listen%:*} ;;
+esac
+healthy() { curl -fsS -o /dev/null --max-time 2 "http://$host:${port:-8787}/api/v1/health" 2>/dev/null; }
 tries=0
 until healthy; do
   tries=$((tries + 1))
