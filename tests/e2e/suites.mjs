@@ -123,10 +123,12 @@ export const releases = (h) => forge(async (f) => {
   const events = await h.get(`/activity?project=${p.id}`);
   check(events.some((e) => e.action === "deployment.failed") && events.some((e) => e.action === "service.stop"), "activity log");
 
+  const images = () => docker("images", "-q", "--filter", `label=hosty.service=${s.id}`); // names repeat across projects
+  check((await images()) !== "", "images exist before the deletion");
   await h.del(`/projects/${p.id}`);
   await until("project deletion", async () => !(await h.get("/projects")).some((x) => x.id === p.id));
   equal((await containersOf(s)).length, 0, "containers removed");
-  equal(await docker("images", "-q", "--filter", `reference=${NS}/${s.slug}`), "", "images removed");
+  equal(await images(), "", "images removed");
   equal(await docker("network", "ls", "-q", "--filter", `name=${NS}-net-${p.id.split("_")[1]}`), "", "network removed");
 });
 

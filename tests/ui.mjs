@@ -29,6 +29,8 @@ async function audit(where) {
     const root = document.documentElement;
     root.style.setProperty("--backdrop", worst[root.dataset.style][root.classList.contains("dark") ? "dark" : "light"]);
   }, WORST);
+  // Text that is still fading in has too little contrast for a moment.
+  await page.evaluate(() => Promise.allSettled(document.getAnimations().filter((a) => a.effect.getComputedTiming().endTime !== Infinity).map((a) => a.finished)));
   await page.evaluate((source) => window.axe ?? (0, eval)(source), axe);
   const found = await page.evaluate(() => window.axe.run(document, { runOnly: ["wcag2a", "wcag2aa", "wcag21aa"] }));
   for (const v of found.violations) problems.push(`${where}: ${v.id}: ${v.nodes.slice(0, 3).map((n) => n.target.join(" ") + " " + (n.any[0]?.message ?? "")).join(" | ")}`);
