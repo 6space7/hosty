@@ -37,3 +37,4 @@ export function ServiceIcon({ s, size = 21, className }: { s: Pick<Service, "kin
   return <Logo mark={mark ?? { database: Database, compose: Boxes, app: Box }[s.kind]} size={size} className={className} />;
 }
 export const TemplateIcon = ({ id, size = 26 }: { id: string; size?: number }) => <Logo mark={known(id) ?? Boxes} size={size} />;
+export const GithubLogo = () => <svg aria-hidden width={16} height={16} fill="currentColor" className="shrink-0"><use href={`${sprite}#github`} /></svg>;

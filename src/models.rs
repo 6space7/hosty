@@ -3,6 +3,10 @@ use crate::{db::de, db::Db, util};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
+fn is_set<S: serde::Serializer>(v: &Option<String>, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_bool(v.is_some())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct User {
     pub id: String,
@@ -12,6 +16,9 @@ pub struct User {
     pub password_hash: String,
     pub role: String,
     pub created_at: i64,
+    /// Clients only learn whether it is on
+    #[serde(rename(serialize = "two_factor"), serialize_with = "is_set", default)]
+    pub totp_enc: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -37,6 +44,8 @@ pub struct Project {
     pub slug: String,
     pub description: String,
     pub created_at: i64,
+    /// Only members of this team see the project; everyone when empty
+    pub team_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
@@ -251,6 +260,45 @@ pub struct GitConnection {
     #[serde(skip_serializing, default)]
     pub token_enc: String,
     pub account: String,
+    pub created_at: i64,
+    /// Set for installations of a GitHub App, which have no token of their own
+    pub app_id: Option<String>,
+    pub installation_id: Option<i64>,
+    /// Where to choose the repositories the app may see
+    pub manage_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GithubApp {
+    pub id: String,
+    pub app_id: i64,
+    pub slug: String,
+    pub name: String,
+    pub owner: String,
+    pub owner_is_org: i64,
+    pub base_url: String,
+    pub html_url: String,
+    #[serde(skip_serializing)]
+    pub private_key_enc: String,
+    #[serde(skip_serializing)]
+    pub webhook_secret_enc: String,
+    pub webhooks: i64,
+    pub created_at: i64,
+}
+
+/// A command that runs inside a service on a schedule.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Task {
+    pub id: String,
+    pub service_id: String,
+    pub name: String,
+    pub cron: String,
+    pub command: String,
+    pub container: Option<String>,
+    pub timeout: i64,
+    pub enabled: i64,
+    #[serde(skip_serializing)]
+    pub checked_at: i64,
     pub created_at: i64,
 }
 

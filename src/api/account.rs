@@ -1,6 +1,6 @@
 //! Setup, sessions, users and API tokens.
 use super::*;
-use crate::{crypto, util};
+use crate::{crypto, totp, util};
 use axum::extract::{ConnectInfo, Path};
 use axum::Extension;
 use serde::Deserialize;
@@ -107,7 +107,7 @@ pub async fn setup(
         b.name.trim().to_string()
     };
     let created = ctx.db.exec(
-        "INSERT INTO users SELECT ?1,?2,?3,?4,'admin',?5 WHERE NOT EXISTS (SELECT 1 FROM users)",
+        "INSERT INTO users (id, email, name, password_hash, role, created_at) SELECT ?1,?2,?3,?4,'admin',?5 WHERE NOT EXISTS (SELECT 1 FROM users)",
         rusqlite::params![id, email, name, hash, util::now()],
     )?;
     if created == 0 {
@@ -127,6 +127,9 @@ pub async fn setup(
 pub struct Login {
     email: String,
     password: String,
+    /// From an authenticator app, or a recovery code
+    #[serde(default)]
+    code: String,
 }
 
 /// The proxy sits on a private address, so only then is its forwarding header believed.
@@ -145,23 +148,16 @@ fn client_ip(peer: SocketAddr, headers: &HeaderMap) -> String {
     }
 }
 
-pub async fn login(
-    State(ctx): State<Ctx>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    headers: HeaderMap,
-    Json(b): Json<Login>,
-) -> ApiResult<Response> {
+/// Slows down guessing. Keys are addresses, and accounts whose password is already known to be right.
+/// Counts the attempt before it is judged, so that many at once cannot slip through; forget it
+/// with `cleared` when it turns out to be fine.
+fn attempt(ctx: &Ctx, key: &str) -> ApiResult<()> {
     const FREE_ATTEMPTS: u32 = 5;
-    let ip = client_ip(peer, &headers);
-    let (failures, at) = ctx
-        .login_failures
-        .lock()
-        .unwrap()
-        .get(&ip)
-        .copied()
-        .unwrap_or((0, 0));
-    if failures >= FREE_ATTEMPTS {
-        let wait = (30_000i64 << (failures - FREE_ATTEMPTS).min(5)) - (util::now() - at);
+    let now = util::now();
+    let mut all = ctx.login_failures.lock().unwrap();
+    let entry = all.entry(key.into()).or_insert((0, 0));
+    if entry.0 >= FREE_ATTEMPTS {
+        let wait = (30_000i64 << (entry.0 - FREE_ATTEMPTS).min(5)) - (now - entry.1);
         if wait > 0 {
             return Err(ApiError(
                 StatusCode::TOO_MANY_REQUESTS,
@@ -172,6 +168,52 @@ pub async fn login(
             ));
         }
     }
+    *entry = (entry.0 + 1, now);
+    Ok(())
+}
+
+fn cleared(ctx: &Ctx, key: &str) {
+    ctx.login_failures.lock().unwrap().remove(key);
+}
+
+async fn verify(ctx: &Ctx, password: String, hash: String) -> ApiResult<bool> {
+    if password.len() > 256 {
+        return Ok(false);
+    }
+    let _permit = ctx.hashing.acquire().await.map_err(bad)?;
+    Ok(
+        tokio::task::spawn_blocking(move || crypto::verify_password(&password, &hash))
+            .await
+            .unwrap_or(false),
+    )
+}
+
+/// Asks a signed-in user for their password again before something sensitive.
+async fn confirm_password(ctx: &Ctx, user: &User, password: String) -> ApiResult<()> {
+    let key = format!("password:{}", user.id);
+    attempt(ctx, &key)?;
+    if verify(ctx, password, user.password_hash.clone()).await? {
+        cleared(ctx, &key);
+        return Ok(());
+    }
+    Err(bad("The current password is not correct"))
+}
+
+pub async fn login(
+    State(ctx): State<Ctx>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(b): Json<Login>,
+) -> ApiResult<Response> {
+    // Nobody should be able to sign a visitor in to an account of their choosing.
+    if headers.contains_key(header::ORIGIN) && !same_origin(&headers) {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "Cross-site request refused".into(),
+        ));
+    }
+    let ip = client_ip(peer, &headers);
+    attempt(&ctx, &ip)?;
     let user: Option<User> = ctx
         .db
         .one("SELECT * FROM users WHERE email=?1", [b.email.trim()])?;
@@ -180,28 +222,131 @@ pub async fn login(
     let stored = user
         .as_ref()
         .map_or(DUMMY.to_string(), |u| u.password_hash.clone());
-    let valid = {
-        let _permit = ctx.hashing.acquire().await.map_err(bad)?;
-        tokio::task::spawn_blocking(move || crypto::verify_password(&b.password, &stored))
-            .await
-            .unwrap_or(false)
+    let valid = verify(&ctx, b.password, stored).await?;
+    let Some(user) = user.filter(|_| valid) else {
+        return Err(ApiError(
+            StatusCode::UNAUTHORIZED,
+            "The email address or password is not correct".into(),
+        ));
     };
-    match user.filter(|_| valid) {
-        Some(user) => {
-            ctx.login_failures.lock().unwrap().remove(&ip);
-            session_response(&ctx, &headers, &user)
+    if user.totp_enc.is_some() {
+        // Six digits could be guessed from many addresses at once, so this limit is per account.
+        let key = format!("code:{}", user.id);
+        let code = b.code.trim();
+        let answer = |message: &str| {
+            let body = json!({ "error": message, "two_factor": true });
+            Ok((StatusCode::UNAUTHORIZED, Json(body)).into_response())
+        };
+        if code.is_empty() {
+            return answer("Enter the code from your authenticator app");
         }
-        None => {
-            ctx.login_failures
-                .lock()
-                .unwrap()
-                .insert(ip, (failures + 1, util::now()));
-            Err(ApiError(
-                StatusCode::UNAUTHORIZED,
-                "The email address or password is not correct".into(),
-            ))
+        attempt(&ctx, &key)?;
+        if !totp::accept(&ctx, &user, code)? {
+            return answer("The code is not correct");
         }
+        cleared(&ctx, &key);
     }
+    cleared(&ctx, &ip);
+    session_response(&ctx, &headers, &user)
+}
+
+fn sign_out_elsewhere(ctx: &Ctx, user: &User, headers: &HeaderMap) -> ApiResult<()> {
+    let current = cookie(headers).map(crypto::sha256_hex).unwrap_or_default();
+    ctx.db.exec(
+        "DELETE FROM sessions WHERE user_id=?1 AND token_hash<>?2",
+        [&user.id, &current],
+    )?;
+    Ok(())
+}
+
+#[derive(Deserialize)]
+pub struct Password {
+    password: String,
+}
+
+pub async fn start_two_factor(
+    State(ctx): State<Ctx>,
+    Extension(auth): Extension<Auth>,
+    Json(b): Json<Password>,
+) -> ApiResult {
+    confirm_password(&ctx, &auth.user, b.password).await?;
+    if auth.user.totp_enc.is_some() {
+        return Err(conflict("Two-factor sign-in is already on"));
+    }
+    let secret = totp::secret();
+    ctx.db.exec(
+        "UPDATE users SET totp_pending_enc=?2 WHERE id=?1",
+        [&auth.user.id, &ctx.vault.seal(&secret)],
+    )?;
+    let uri = totp::uri(&secret, &auth.user.email);
+    let (size, path) = totp::qr(&uri)?;
+    Ok(Json(
+        json!({ "secret": secret, "uri": uri, "qr": { "size": size, "path": path } }),
+    ))
+}
+
+#[derive(Deserialize)]
+pub struct Code {
+    code: String,
+}
+
+pub async fn confirm_two_factor(
+    State(ctx): State<Ctx>,
+    Extension(auth): Extension<Auth>,
+    headers: HeaderMap,
+    Json(b): Json<Code>,
+) -> ApiResult {
+    let sealed: String = ctx
+        .db
+        .scalar(
+            "SELECT totp_pending_enc FROM users WHERE id=?1",
+            [&auth.user.id],
+        )?
+        .ok_or_else(|| conflict("Start again to get a new code"))?;
+    let step = totp::check(&ctx.vault.unseal(&sealed)?, &b.code, util::now())
+        .ok_or_else(|| bad("The code is not correct. Check that your phone's clock is right"))?;
+    let codes: Vec<String> = (0..8)
+        .map(|_| format!("{}-{}", util::random(5), util::random(5)))
+        .collect();
+    let hashes: Vec<String> = codes.iter().map(crypto::sha256_hex).collect();
+    ctx.db.exec(
+        "UPDATE users SET totp_enc=totp_pending_enc, totp_pending_enc=NULL, totp_step=?2, recovery_codes=?3 WHERE id=?1",
+        rusqlite::params![auth.user.id, step, json!(hashes).to_string()],
+    )?;
+    sign_out_elsewhere(&ctx, &auth.user, &headers)?;
+    ctx.activity(
+        &auth.user.name,
+        "user.two_factor",
+        "Two-factor sign-in was turned on",
+        None,
+        None,
+    );
+    Ok(Json(json!({ "recovery_codes": codes })))
+}
+
+pub async fn disable_two_factor(
+    State(ctx): State<Ctx>,
+    Extension(auth): Extension<Auth>,
+    Json(b): Json<Password>,
+) -> ApiResult {
+    confirm_password(&ctx, &auth.user, b.password).await?;
+    clear_two_factor(&ctx, &auth.user.id)?;
+    ctx.activity(
+        &auth.user.name,
+        "user.two_factor",
+        "Two-factor sign-in was turned off",
+        None,
+        None,
+    );
+    ok()
+}
+
+fn clear_two_factor(ctx: &Ctx, id: &str) -> ApiResult<()> {
+    ctx.db.exec(
+        "UPDATE users SET totp_enc=NULL, totp_pending_enc=NULL, recovery_codes='[]' WHERE id=?1",
+        [id],
+    )?;
+    Ok(())
 }
 
 pub async fn logout(State(ctx): State<Ctx>, headers: HeaderMap) -> ApiResult<Response> {
@@ -221,8 +366,10 @@ pub async fn logout(State(ctx): State<Ctx>, headers: HeaderMap) -> ApiResult<Res
         .into_response())
 }
 
-pub async fn me(Extension(auth): Extension<Auth>) -> ApiResult {
-    Ok(Json(json!(auth.user)))
+pub async fn me(State(ctx): State<Ctx>, Extension(auth): Extension<Auth>) -> ApiResult {
+    let mut v = json!(auth.user);
+    v["teams"] = teams::roles(&ctx, &auth)?;
+    Ok(Json(v))
 }
 
 #[derive(Deserialize)]
@@ -245,23 +392,13 @@ pub async fn update_me(
         )?;
     }
     if let Some(new) = b.new_password {
-        if !crypto::verify_password(
-            &b.current_password.unwrap_or_default(),
-            &auth.user.password_hash,
-        ) {
-            return Err(bad("The current password is not correct"));
-        }
+        confirm_password(&ctx, &auth.user, b.current_password.unwrap_or_default()).await?;
         let hash = hash(&ctx, new).await?;
         ctx.db.exec(
             "UPDATE users SET password_hash=?2 WHERE id=?1",
             [&auth.user.id, &hash],
         )?;
-        // Sign out everywhere else.
-        let current = cookie(&headers).map(crypto::sha256_hex).unwrap_or_default();
-        ctx.db.exec(
-            "DELETE FROM sessions WHERE user_id=?1 AND token_hash<>?2",
-            [&auth.user.id, &current],
-        )?;
+        sign_out_elsewhere(&ctx, &auth.user, &headers)?;
     }
     ok()
 }
@@ -365,7 +502,7 @@ pub async fn create_user(
         b.name.trim().into()
     };
     ctx.db.exec(
-        "INSERT INTO users VALUES (?1,?2,?3,?4,?5,?6)",
+        "INSERT INTO users (id, email, name, password_hash, role, created_at) VALUES (?1,?2,?3,?4,?5,?6)",
         rusqlite::params![id, email, name, hash, b.role, util::now()],
     )?;
     ctx.activity(
@@ -382,6 +519,8 @@ pub async fn create_user(
 pub struct UpdateUser {
     role: Option<String>,
     password: Option<String>,
+    /// Only `false` has an effect: for someone who lost their phone
+    two_factor: Option<bool>,
 }
 
 fn keeps_an_admin(ctx: &Ctx, id: &str) -> ApiResult<()> {
@@ -415,6 +554,9 @@ pub async fn update_user(
         )?;
         ctx.db
             .exec("DELETE FROM sessions WHERE user_id=?1", [&id])?;
+    }
+    if b.two_factor == Some(false) {
+        clear_two_factor(&ctx, &id)?;
     }
     ok()
 }

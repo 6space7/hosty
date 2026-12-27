@@ -1,8 +1,11 @@
 // Each suite works in projects of its own, so they run in parallel against one instance.
 import { mkdtempSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { createHmac } from "node:crypto";
+import { createServer } from "node:http";
+import { createServer as createTcp } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { BIN, Forge, NS, PORTS, check, containersOf, docker, dockerApp, equal, hostOf, nodeApp, run, sleep, until, web } from "./lib.mjs";
+import { BIN, Forge, NS, PORTS, check, containersOf, docker, dockerApp, equal, hostOf, nodeApp, run, sleep, totp, until, web } from "./lib.mjs";
 
 const git = (url, more = {}) => ({ type: "git", url, ...more });
 
@@ -318,6 +321,70 @@ export const previews = (h) => forge(async (f) => {
   await until("webhook removal", () => !f.hooks.includes(lab));
 });
 
+export const github = (h) => forge(async (f) => {
+  const base = f.commit("ada/private", dockerApp("main-1"));
+  const text = async (url, init) => (await fetch(url, init)).text();
+  const unescape = (s) => s.replaceAll("&quot;", '"').replaceAll("&amp;", "&");
+  const target = (html) => unescape(html.match(/href="([^"]+)"/)[1]);
+
+  // What the browser does, without one: open the page, post its form, follow GitHub back.
+  equal((await h.post("/git/github-apps", { base_url: f.url, organization: "a/b" }).catch((e) => e)).status, 400, "organization names are checked");
+  const { url } = await h.post("/git/github-apps", { base_url: f.url });
+  equal((await fetch(h.base + url)).status, 401, "the hand-over page needs a sign-in");
+  const form = await fetch(h.base + url, { headers: { authorization: `Bearer ${h.token}` } });
+  check(form.headers.get("content-security-policy").includes(`form-action ${f.url};`), "the page may only post to that GitHub");
+  const html = await form.text();
+  const [, action, manifest] = html.match(/action="([^"]+)".*value="([^"]+)"/).map(unescape);
+  const back = new URL(target(await text(action, { method: "POST", body: new URLSearchParams({ manifest }) })));
+  const answer = { code: back.searchParams.get("code"), state: back.searchParams.get("state") };
+  equal((await h.post("/git/github-apps/finish", { ...answer, state: "x".repeat(32) }).catch((e) => e)).status, 400, "a foreign state is refused");
+  const created = await h.post("/git/github-apps/finish", answer);
+  equal((await h.post("/git/github-apps/finish", answer).catch((e) => e)).status, 400, "the answer works once");
+  check(!JSON.stringify(created).includes("_enc"), "keys stay on the server");
+  const installed = target(await text(created.install_url));
+  check(installed.includes("/settings/git?installed=1"), installed);
+  const own = (list) => list.filter((c) => c.app_id === created.id); // other suites have connections too
+  const [gh] = own(await h.post("/git/github-apps/sync"));
+  equal([gh.account, own(await h.post("/git/github-apps/sync")).length], ["ada", 1], "connection");
+
+  const [repo] = await h.get(`/git/connections/${gh.id}/repositories?q=PRIV`);
+  const p = await h.project("GitHub App");
+  const s = await h.post(`/projects/${p.id}/services`, { name: "site", config: { source: git(repo.url, { branch: "main", connection_id: gh.id, repo: repo.name }), auto_deploy: true, previews: true } });
+  equal([s.warning, s.webhook, f.hooks.length], [null, true, 0], "no webhook per repository");
+  await h.live(s);
+  check(f.statuses.some((x) => x.sha === base && x.state === "success"), "commit status");
+
+  const [app] = f.apps.values();
+  const sha = f.commit("ada/private", dockerApp("main-2"), "ship it");
+  const push = { repository: { full_name: "Ada/Private" }, ref: "refs/heads/main", after: sha, head_commit: { message: "ship it", author: { name: "Ada" } } };
+  equal((await f.appEvent(h, app, "push", push, "wrong")).status, 401, "forged event");
+  equal((await f.appEvent(h, app, "push", { ...push, installation: { id: 999 } })).services, [], "another installation");
+  equal((await f.appEvent(h, app, "push", { ...push, repository: { full_name: "ada/other" } })).services, [], "another repository");
+  await h.deployed((await f.appEvent(h, app, "push", push)).services[0].result.deployment);
+  equal((await web(hostOf(s))).body, "main-2", "deployed by push");
+
+  await h.call("PATCH", "/settings", { dashboard_domain: "panel.example.test" });
+  await until("the new webhook address", () => app.hookUrl === `https://panel.example.test/api/v1/webhooks/github/${created.id}`);
+  await h.call("PATCH", "/settings", { dashboard_domain: "" });
+
+  equal((await h.del(`/git/github-apps/${created.id}`).catch((e) => e)).status, 409, "an app in use stays");
+  await h.del(`/services/${s.id}`);
+  await until("the service to go", async () => !(await h.get("/services")).some((x) => x.id === s.id));
+  // Uninstalled at GitHub: the connection goes by itself.
+  const was = app.installed;
+  app.installed = null;
+  await until("the connection to go", async () => {
+    await f.appEvent(h, app, "installation", { action: "deleted", installation: { id: was } });
+    return own(await h.get("/git/connections")).length === 0; // stays while the service is still being removed
+  });
+  app.installed = was;
+  const [again] = own(await h.post("/git/github-apps/sync"));
+  await h.del(`/git/connections/${again.id}`);
+  equal(app.installed, null, "disconnecting uninstalls the app");
+  const gone = await h.del(`/git/github-apps/${created.id}`);
+  equal(gone.settings_url, `${f.url}/settings/apps/${app.slug}/advanced`, "where to delete it");
+});
+
 export const domains = async (h) => {
   const p = await h.project("Domains");
   const s = await h.post(`/projects/${p.id}/services`, { name: "site", config: { source: { type: "image", image: "nginx:alpine" } } });
@@ -363,6 +430,66 @@ export const access = async (h) => {
   equal((await h.raw("GET", "/projects")).status, 401, "anonymous");
   equal((await h.raw("GET", "/projects", undefined, { authorization: "Bearer hosty_nope" })).status, 401, "unknown token");
 
+  equal((await h.raw("POST", "/login", { email: "viewer@example.com", password: "a long password" }, { origin: "https://evil.example" })).status, 403, "cross-site sign-in");
+  const { headers } = await h.raw("GET", "/status", undefined, { "x-forwarded-proto": "https" });
+  equal(["x-frame-options", "x-content-type-options", "cache-control", "strict-transport-security"].map((k) => headers.get(k)), ["DENY", "nosniff", "no-store", "max-age=31536000"], "security headers");
+
+  // Two-factor sign-in, for the viewer.
+  const [email, password] = ["viewer@example.com", "a long password"];
+  let ip = 0; // each attempt from another address: the limit on codes is per account
+  const signIn = (code) => h.raw("POST", "/login", { email, password, code }, { "x-forwarded-for": `198.51.100.${++ip}` });
+  const as = async (cookie, path, body) => {
+    const r = await h.raw("POST", path, body, { cookie, origin: h.base });
+    return { status: r.status, ...(await r.json()) };
+  };
+  const session = (await signIn()).headers.get("set-cookie").split(";")[0];
+  equal((await as(session, "/me/two-factor", { password: "wrong" })).status, 400, "needs the password");
+  const { secret } = await as(session, "/me/two-factor", { password });
+  equal((await as(session, "/me/two-factor/confirm", { code: "000000" })).status, 400, "a wrong first code");
+  const { recovery_codes: codes } = await as(session, "/me/two-factor/confirm", { code: totp(secret) });
+  equal(codes.length, 8, "recovery codes");
+  equal(await viewer("GET", "/me"), 401, "other sessions are signed out");
+  const asked = await signIn();
+  equal([asked.status, (await asked.json()).two_factor, asked.headers.get("set-cookie")], [401, true, null], "a password alone is not enough");
+  equal((await signIn(totp(secret))).status, 401, "a code works once");
+  equal((await signIn(totp(secret, 1))).status, 200, "the next code");
+  equal([(await signIn(codes[0].toUpperCase())).status, (await signIn(codes[0])).status], [200, 401], "a recovery code works once");
+  const guesses = await Promise.all(Array.from({ length: 12 }, () => signIn("123456").then((r) => r.status)));
+  check(guesses.filter((s) => s === 401).length <= 5 && guesses.includes(429), `guessing in parallel: ${guesses}`);
+  const vic = (await h.get("/users")).find((u) => u.email === email);
+  equal(vic.two_factor, true, "administrators see who uses it");
+  await h.patch(`/users/${vic.id}`, { two_factor: false });
+  equal((await signIn()).status, 200, "reset by an administrator");
+
+  // Teams: projects others cannot see, and roles that differ from the global one.
+  const vicId = vic.id;
+  const team = await h.post("/teams", { name: "Core" });
+  const secret_project = await h.post("/projects", { name: "Hidden", team_id: team.id });
+  const inside = await h.post(`/projects/${secret_project.id}/services`, { name: "db", engine: "redis" });
+  const task = await h.post(`/services/${inside.id}/tasks`, { command: "true", cron: "0 0 1 1 *" });
+  const vicCookie = (await signIn()).headers.get("set-cookie").split(";")[0];
+  const vicky = async (method, path, body) => {
+    const r = await h.raw(method, path, body, { cookie: vicCookie, origin: h.base });
+    return { status: r.status, body: await r.json() };
+  };
+  const inner = [`/projects/${secret_project.id}`, "/projects/hidden", `/projects/${secret_project.id}/variables`, `/services/${inside.id}`, `/services/${inside.id}/logs`, `/metrics/${inside.id}`, `/metrics/${secret_project.id}`, `/tasks/${task.id}/runs`, `/activity?project=hidden`, "/projects/%68idden"];
+  for (const path of inner) {
+    const r = await vicky("GET", path);
+    check(r.status === 404 || JSON.stringify(r.body) === "[]", `${path} is hidden: ${r.status} ${JSON.stringify(r.body).slice(0, 200)}`);
+  }
+  for (const path of ["/projects", "/services", "/overview", "/activity", `/servers/${(await h.get("/servers"))[0].id}`]) check(!JSON.stringify((await vicky("GET", path)).body).includes(secret_project.id), `${path} leaves it out`);
+  await h.put(`/teams/${team.id}/members/${vicId}`, { role: "viewer" });
+  equal([(await vicky("GET", "/projects/hidden")).status, (await vicky("PATCH", "/projects/hidden", { name: "x" })).status], [200, 403], "a viewer of the team");
+  await h.put(`/teams/${team.id}/members/${vicId}`, { role: "member" });
+  equal([(await vicky("PATCH", "/projects/hidden", { description: "x" })).status, (await vicky("POST", "/projects", { name: "x" })).status], [200, 403], "a member of the team, but only a viewer elsewhere");
+  equal((await vicky("PATCH", "/projects/hidden", { team_id: "" })).status, 403, "only administrators move projects");
+  equal((await vicky("GET", "/me")).body.teams[0].role, "member", "the dashboard knows the role");
+  equal(await member("GET", "/projects/hidden"), 404, "a member of the instance is not in every team");
+  equal((await h.del(`/teams/${team.id}`).catch((e) => e)).status, 409, "a team with projects stays");
+  await h.patch(`/projects/${secret_project.id}`, { team_id: "" });
+  equal(await member("GET", "/projects/hidden"), 200, "back to everyone");
+  await h.del(`/teams/${team.id}`);
+
   const ro = (await h.post("/tokens", { name: "ro", scope: "read" })).token;
   const p = await h.project("Secrets");
   await h.put(`/projects/${p.id}/variables`, { raw: "TOKEN=abc" });
@@ -377,6 +504,139 @@ export const access = async (h) => {
   for (let i = 0; i < 7; i++) bad.push((await h.raw("POST", "/login", { email: "admin@example.com", password: "wrong" }, { "x-forwarded-for": "203.0.113.9" })).status);
   equal([bad[0], bad.at(-1)], [401, 429], "login attempts are limited");
   equal((await h.raw("POST", "/setup", { token: "x", email: "a@b.co", name: "", password: "long enough pw" })).status, 409, "setup works only once");
+};
+
+/** Services of the outside world: a web server and a mail server that remember what they get. */
+async function inbox(fn) {
+  const got = [];
+  const mails = [];
+  let refuse = 0;
+  const http = createServer((req, res) => {
+    let raw = "";
+    req.on("data", (c) => (raw += c));
+    req.on("end", () => {
+      if (refuse-- > 0) return res.writeHead(503).end("busy");
+      got.push({ path: req.url, raw, body: JSON.parse(raw), signature: req.headers["x-hosty-signature-256"] });
+      res.end("ok");
+    });
+  });
+  const smtp = createTcp((socket) => {
+    let data = "";
+    let reading = false;
+    socket.on("error", () => {});
+    socket.write("220 test\r\n");
+    socket.on("data", (chunk) => {
+      data += chunk;
+      while (true) {
+        const end = data.indexOf(reading ? "\r\n.\r\n" : "\r\n");
+        if (end < 0) return;
+        const part = data.slice(0, end);
+        data = data.slice(end + (reading ? 5 : 2));
+        if (reading) mails.push(part);
+        const data354 = !reading && part.toUpperCase() === "DATA";
+        socket.write(data354 ? "354 go\r\n" : /^EHLO/i.test(part) ? "250-test\r\n250 AUTH PLAIN\r\n" : /^AUTH/i.test(part) ? "235 ok\r\n" : /^QUIT/i.test(part) ? "221 bye\r\n" : "250 ok\r\n");
+        reading = data354;
+      }
+    });
+  });
+  await Promise.all([http, smtp].map((s) => new Promise((r) => s.listen(0, "127.0.0.1", r))));
+  try {
+    await fn({ got, mails, url: `http://127.0.0.1:${http.address().port}`, port: smtp.address().port, refuse: (n) => (refuse = n) });
+  } finally {
+    http.close();
+    http.closeAllConnections();
+    smtp.close();
+  }
+}
+
+export const notifications = (h) => inbox(async ({ got, mails, url, port, refuse }) => {
+  const add = (kind, config, events) => h.post("/notifications", { kind, config, events });
+  equal((await add("discord", { url }).catch((e) => e)).status, 400, "not a Discord address");
+  const hook = await add("webhook", { url: `${url}/hook`, secret: "s3cret-value" });
+  const slack = await add("slack", { url: `${url}/slack/T0/secret-part` }, ["deploy_ready"]);
+  const mail = await add("email", { host: "127.0.0.1", port, security: "none", username: "u", password: "mail-password", from: "Hosty <hosty@example.com>", to: "a@example.com, b@example.com" });
+  const listed = JSON.stringify(await h.get("/notifications"));
+  check(!/s3cret-value|secret-part|mail-password/.test(listed), "secrets stay on the server");
+  equal(hook.events, ["deploy_failed", "down", "backup_failed", "task_failed"], "default events");
+
+  await h.post(`/notifications/${hook.id}/test`);
+  const test = got.find((m) => m.body.event === "test");
+  equal(test.signature, "sha256=" + createHmac("sha256", "s3cret-value").update(test.raw).digest("hex"), "signature");
+  await h.post(`/notifications/${mail.id}/test`);
+  check(mails.some((m) => /^To: a@example.com, b@example.com/m.test(m) && m.includes("[Hosty] This is a test")), mails.join("\n"));
+  const secure = await add("email", { host: "127.0.0.1", port, security: "starttls", from: "h@example.com", to: "a@example.com" });
+  equal((await h.post(`/notifications/${secure.id}/test`).catch((e) => e)).status, 400, "never falls back to plain text");
+  await h.del(`/notifications/${secure.id}`);
+
+  const p = await h.project("Alerts");
+  const mine = (path) => got.filter((m) => m.path.startsWith(path) && m.raw.includes("(Alerts)")); // other suites break things too
+  const down = () => mine("/hook").filter((m) => m.body.event === "down").map((m) => m.body.good);
+  const before = mails.length;
+  refuse(1); // the first attempt fails and is repeated
+  const broken = await h.post(`/projects/${p.id}/services`, { name: "broken", config: { source: { type: "image", image: "hosty.invalid/none:1" } } });
+  await h.live(broken, "failed");
+  await until("a failure message", () => mine("/hook").length, 40);
+  const failure = mine("/hook")[0].body;
+  check(failure.event === "deploy_failed" && failure.title.includes("broken") && failure.detail && failure.url.endsWith("/p/alerts/s/broken"), JSON.stringify(failure));
+  await until("the same by mail", () => mails.slice(before).filter((m) => m.includes("Alerts")).length === 1);
+
+  const s = await h.post(`/projects/${p.id}/services`, { name: "site", config: { source: { type: "image", image: "nginx:alpine" } } });
+  await h.live(s);
+  await until("a success message", () => mine("/slack").some((m) => m.body.text.includes("site was deployed")));
+  equal(mine("/hook").length, 1, "only the chosen events");
+
+  // Down for longer than the grace period, then back.
+  const [c] = await containersOf(s);
+  await docker("update", "--restart", "no", c);
+  await docker("exec", c, "sh", "-c", "mv /usr/sbin/nginx /usr/sbin/gone");
+  await docker("kill", c);
+  await until("a message that it is down", () => down().includes(false), 60);
+  await h.post(`/services/${s.id}/deploy`);
+  await until("a message that it is back", () => down().includes(true), 90);
+  equal(down(), [false, true], "one message each");
+
+  await h.patch(`/notifications/${hook.id}`, { enabled: false });
+  await h.del(`/notifications/${slack.id}`);
+  equal((await h.get("/notifications")).channels.map((x) => x.enabled), [false, true], "paused and removed");
+});
+
+export const tasks = async (h) => {
+  const p = await h.project("Tasks");
+  const s = await h.post(`/projects/${p.id}/services`, { name: "worker", config: { source: { type: "image", image: "nginx:alpine" } }, variables: [{ key: "WHO", value: "ada" }] });
+  const add = (body) => h.post(`/services/${s.id}/tasks`, { cron: "0 0 1 1 *", ...body });
+  equal((await add({ command: "true", cron: "61 * * * *" }).catch((e) => e)).status, 400, "schedules are checked");
+  const minute = await add({ name: "Every minute", cron: "* * * * *", command: "echo tick" });
+  check(minute.next_run_at > Date.now() && minute.next_run_at <= Date.now() + 61_000, "next run");
+  const idle = await add({ command: "echo never" });
+  equal((await h.post(`/tasks/${idle.id}/run`).then(() => until("the run", async () => (await h.get(`/tasks/${idle.id}/runs`)).find((r) => r.finished_at)))).status, "failed", "nothing to run in yet");
+  await h.live(s);
+
+  const run = async (task) => {
+    const { id } = await h.post(`/tasks/${task.id}/run`);
+    return until("the run", async () => (await h.get(`/tasks/${task.id}/runs`)).find((r) => r.id === id && r.finished_at), 30);
+  };
+  const good = await run(await add({ command: 'echo "hello $WHO"; echo problem >&2' }));
+  equal([good.status, good.exit_code, good.output], ["ready", 0, "hello ada\nproblem\n"], "output of both kinds, in order");
+  const bad = await run(await add({ command: "echo before; exit 3; echo after" }));
+  equal([bad.status, bad.exit_code, bad.output], ["failed", 3, "before\n"], "failure");
+  const loud = await run(await add({ command: "seq 1 100000; echo end" }));
+  check(loud.output.length < 70_000 && loud.output.endsWith("end\n"), "long output keeps its end");
+
+  const slow = await add({ command: "sleep 987 & sleep 987", timeout: 2 });
+  const first = h.post(`/tasks/${slow.id}/run`);
+  await first;
+  equal((await h.post(`/tasks/${slow.id}/run`).catch((e) => e)).status, 409, "runs do not overlap");
+  const stopped = await until("the time limit", async () => (await h.get(`/tasks/${slow.id}/runs`)).find((r) => r.finished_at), 30);
+  equal(stopped.error, "Stopped after 2 seconds", "time limit");
+  const [c] = await containersOf(s);
+  check(!(await docker("exec", c, "ps")).includes("sleep 987"), "nothing is left running");
+
+  const tick = await until("the schedule", async () => (await h.get(`/tasks/${minute.id}/runs`)).find((r) => r.status === "ready"), 100);
+  equal([tick.trigger, tick.output], ["schedule", "tick\n"], "ran by itself");
+  await h.patch(`/tasks/${minute.id}`, { enabled: false });
+  const view = (await h.get(`/services/${s.id}/tasks`)).find((x) => x.id === minute.id);
+  equal([view.enabled, view.next_run_at, view.command], [0, null, "echo tick"], "paused");
+  await h.del(`/tasks/${minute.id}`);
 };
 
 export const cli = async (h) => {

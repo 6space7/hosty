@@ -193,6 +193,7 @@ pub fn register_local(ctx: &Ctx) -> Result<Server> {
 }
 
 pub fn set_status(ctx: &Ctx, id: &str, status: &str, message: Option<&str>) -> Result<()> {
+    let before: Option<Server> = ctx.db.server(id)?;
     let changed = ctx.db.exec(
         "UPDATE servers SET status=?2, status_message=?3 WHERE id=?1 AND (status<>?2 OR status_message IS NOT ?3)",
         rusqlite::params![id, status, message],
@@ -200,6 +201,33 @@ pub fn set_status(ctx: &Ctx, id: &str, status: &str, message: Option<&str>) -> R
     if changed > 0 {
         ctx.emit("server", None, None, Some(id));
     }
+    let Some(server) = before else { return Ok(()) };
+    let (action, title, good) = match (server.status.as_str(), status) {
+        ("online", "offline") => (
+            "server.offline",
+            format!("Server {} is not reachable", server.name),
+            false,
+        ),
+        ("offline", "online") => (
+            "server.online",
+            format!("Server {} is online", server.name),
+            true,
+        ),
+        _ => return Ok(()),
+    };
+    ctx.activity("Hosty", action, &title, None, None);
+    crate::notify::send(
+        ctx,
+        crate::notify::Note {
+            event: "down".into(),
+            title,
+            detail: message.unwrap_or_default().into(),
+            url: format!("{}/servers", ctx.dashboard_url()),
+            subject: id.into(),
+            at: crate::util::now(),
+            good,
+        },
+    );
     Ok(())
 }
 

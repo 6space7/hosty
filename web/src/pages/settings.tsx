@@ -1,15 +1,19 @@
 import { Archive, Box, Check, GitBranch, KeyRound, Trash2 } from "lucide-react";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { useParams } from "react-router";
-import { api, useAction, useApi, useCan, useMe, type Destination, type GitConnection, type User } from "../lib/api";
+import { Teams } from "./teams";
+import { TwoFactor } from "./two-factor";
+import { Notifications } from "./notifications";
+import { ConnectGithub, useGithubReturn } from "./github";
+import { api, useAction, useApi, useCan, useMe, type Destination, type GitConnection, type GithubApp, type User } from "../lib/api";
 import { cx } from "../lib/format";
-import { Badge, Button, Confirm, Empty, Field, Form, IconButton, Input, List, Loading, Notice, Page, Section, Segments, Select, Tabs, Time } from "../ui";
+import { buttonClass, Badge, Button, Confirm, Empty, Field, Form, IconButton, Input, List, Loading, Notice, Page, Section, Segments, Select, Tabs, Time } from "../ui";
 import { setLook, STYLES, useLook, useMedia, type Mode, type Style } from "../lib/look";
 import { Command } from "./new-service";
 
 const TABS: [string, string, boolean, () => ReactNode][] = [
   ["general", "General", true, General], ["appearance", "Appearance", false, Appearance], ["account", "Account", false, Account], ["tokens", "API tokens", false, Tokens], ["git", "Git accounts", true, Git],
-  ["users", "Users", true, Users], ["registries", "Registries", true, Registries], ["storage", "Backup storage", true, Storage],
+  ["users", "Users", true, Users], ["teams", "Teams", true, Teams], ["registries", "Registries", true, Registries], ["storage", "Backup storage", true, Storage], ["notifications", "Notifications", true, Notifications],
 ];
 
 export function SettingsPage() {
@@ -81,7 +85,7 @@ function useNewItem(path: string, done: string) {
   };
   return { submit, busy: add.isPending };
 }
-function NewItem({ title, description, action, path, done, children }: { title: string; description?: ReactNode; action: string; path: string; done: string; children: ReactNode }) {
+export function NewItem({ title, description, action, path, done, children }: { title: string; description?: ReactNode; action: string; path: string; done: string; children: ReactNode }) {
   const { submit, busy } = useNewItem(path, done);
   return (
     <form onSubmit={submit} className="pane mb-6">
@@ -90,11 +94,11 @@ function NewItem({ title, description, action, path, done, children }: { title: 
     </form>
   );
 }
-function Remove({ path, name, children }: { path: string; name: string; children: ReactNode }) {
+export function Remove({ path, name, children }: { path: string; name: string; children: ReactNode }) {
   const remove = useAction(() => api("DELETE", path), `${name} removed`);
   return <Confirm title={`Remove ${name}?`} action="Remove" onConfirm={() => remove.mutate()} trigger={<IconButton label={`Remove ${name}`} icon={Trash2} />}>{children}</Confirm>;
 }
-const Row = ({ title, text, children }: { title: ReactNode; text: ReactNode; children?: ReactNode }) => (
+export const Row = ({ title, text, children }: { title: ReactNode; text: ReactNode; children?: ReactNode }) => (
   <li className="flex items-center justify-between gap-4 px-4 py-3"><div className="min-w-0"><p className="truncate font-medium">{title}</p><p className="truncate text-sm text-muted">{text}</p></div><div className="flex shrink-0 items-center gap-2">{children}</div></li>
 );
 
@@ -135,6 +139,7 @@ function Account() {
         <Field label="Current password">{(id) => <Input id={id} type="password" required autoComplete="current-password" value={p.current_password} onChange={(e) => setP({ ...p, current_password: e.target.value })} />}</Field>
         <Field label="New password" hint="At least 10 characters">{(id) => <Input id={id} type="password" required minLength={10} autoComplete="new-password" value={p.new_password} onChange={(e) => setP({ ...p, new_password: e.target.value })} />}</Field>
       </Form>
+      <TwoFactor on={me.two_factor} />
     </>
   );
 }
@@ -170,16 +175,42 @@ function Tokens() {
 
 function Git() {
   const { data } = useApi<GitConnection[]>("/git/connections");
-  const [provider, setProvider] = useState("github");
-  if (!data) return <Loading />;
+  const apps = useApi<GithubApp[]>("/git/github-apps").data;
+  const [provider, setProvider] = useState("gitlab");
+  const returned = useGithubReturn();
+  const forget = useAction((id: string) => api<{ settings_url: string }>("DELETE", `/git/github-apps/${id}`), "GitHub App removed");
+  if (returned) return returned;
+  if (!data || !apps) return <Loading />;
   const github = provider === "github";
+  const waiting = apps.filter((a) => !data.some((c) => c.app_id === a.id));
   return (
     <>
-      <Section title="Connected accounts">{data.length === 0 ? <Empty icon={GitBranch} title="No accounts connected">Connect one to deploy private repositories and to deploy on push.</Empty> : <List>{data.map((c) => <Row key={c.id} title={c.name} text={c.base_url}><Remove path={`/git/connections/${c.id}`} name={c.name}>Services that use it must be deleted or changed first.</Remove></Row>)}</List>}</Section>
-      <NewItem title="Connect an account" action="Connect" path="/git/connections" done="Account connected">
+      <Section title="Connected accounts">
+        {data.length + waiting.length === 0 ? (
+          <Empty icon={GitBranch} title="Connect GitHub in two clicks" action={<ConnectGithub />}>GitHub opens, you confirm, then choose which repositories Hosty may see. There is no token to create or renew.</Empty>
+        ) : (
+          <List>
+            {data.map((c) => (
+              <Row key={c.id} title={c.name} text={c.app_id ? `Through the app ${apps.find((a) => a.id === c.app_id)?.name ?? ""}` : c.base_url}>
+                {c.manage_url && <a className={buttonClass("secondary", "sm")} href={c.manage_url}>Choose repositories</a>}
+                <Remove path={`/git/connections/${c.id}`} name={c.name}>{c.app_id ? "The app is uninstalled from this account." : ""} Services that use it must be deleted or changed first.</Remove>
+              </Row>
+            ))}
+            {waiting.map((a) => (
+              <Row key={a.id} title={a.name} text="Created, but not installed on an account yet">
+                <a className={buttonClass("primary", "sm")} href={a.install_url}>Install</a>
+                <Button size="sm" variant="ghost" busy={forget.isPending} onClick={() => forget.mutate(a.id)}>Forget</Button>
+              </Row>
+            ))}
+          </List>
+        )}
+        {apps.some((a) => !a.webhooks) && <Notice tone="warn">GitHub could not reach this dashboard when you connected it, so pushes do not deploy by themselves. Set a dashboard domain under General, then connect GitHub again.</Notice>}
+      </Section>
+      {data.length + waiting.length > 0 && <Section title="Connect GitHub" description="Add another account or an organization. Each gets its own private app."><ConnectGithub /></Section>}
+      <NewItem title="GitLab, or an access token" description="For GitLab, or when you cannot create a GitHub App." action="Connect" path="/git/connections" done="Account connected">
         <div className="grid gap-5 sm:grid-cols-2">
-          <Field label="Provider">{(id) => <Select id={id} name="provider" value={provider} onChange={(e) => setProvider(e.target.value)}><option value="github">GitHub</option><option value="gitlab">GitLab</option></Select>}</Field>
-          <Field label="Server" hint="Only for self-hosted installations">{(id) => <Input id={id} name="base_url" placeholder={github ? "https://github.example.com/api/v3" : "https://gitlab.com"} />}</Field>
+          <Field label="Provider">{(id) => <Select id={id} name="provider" value={provider} onChange={(e) => setProvider(e.target.value)}><option value="gitlab">GitLab</option><option value="github">GitHub</option></Select>}</Field>
+          <Field label="Server" hint="Only for self-hosted installations">{(id) => <Input id={id} name="base_url" placeholder={github ? "https://github.example.com" : "https://gitlab.com"} />}</Field>
         </div>
         <Field label="Access token" hint={github
           ? <>Create a <a className="text-accent underline" target="_blank" rel="noreferrer" href="https://github.com/settings/personal-access-tokens/new">fine-grained token</a> with read access to contents, and read and write access to webhooks, commit statuses and pull requests.</>
@@ -194,6 +225,7 @@ const roles = { admin: "Administrator", member: "Member", viewer: "Viewer" };
 function Users() {
   const me = useMe().data!;
   const { data } = useApi<User[]>("/users");
+  const reset = useAction((id: string) => api("PATCH", `/users/${id}`, { two_factor: false }), "Two-factor sign-in turned off");
   const change = useAction(({ id, role }: { id: string; role: string }) => api("PATCH", `/users/${id}`, { role }), "Role changed");
   if (!data) return <Loading />;
   return (
@@ -202,6 +234,7 @@ function Users() {
         <List>{data.map((u) => (
           <Row key={u.id} title={<>{u.name}{u.id === me.id && <span className="font-normal text-muted"> (you)</span>}</>} text={u.email}>
             <Select aria-label={`Role of ${u.name}`} className="w-36" value={u.role} disabled={u.id === me.id} onChange={(e) => change.mutate({ id: u.id, role: e.target.value })}>{Object.entries(roles).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Select>
+            {u.two_factor && u.id !== me.id && <Confirm title={`Turn off two-factor sign-in for ${u.name}?`} action="Turn off" onConfirm={() => reset.mutate(u.id)} trigger={<Button size="sm">Reset two-factor</Button>}>For someone who lost their phone. They can sign in with only their password until they set it up again.</Confirm>}
             {u.id !== me.id && <Remove path={`/users/${u.id}`} name={u.name}>Their sessions and API tokens stop working at once.</Remove>}
           </Row>
         ))}</List>

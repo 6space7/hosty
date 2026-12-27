@@ -9,14 +9,18 @@ mod deploy;
 mod docker;
 mod engines;
 mod git;
+mod github_app;
 mod jobs;
 mod mcp;
 mod models;
 mod monitor;
+mod notify;
 mod proxy;
 mod s3;
 mod servers;
+mod tasks;
 mod templates;
+mod totp;
 mod ui;
 mod util;
 
@@ -104,7 +108,7 @@ fn reset_password(cfg: config::Config, email: &str) -> Result<()> {
     let password = util::random(16);
     let hash = crypto::hash_password(&password)?;
     if ctx.db.exec(
-        "UPDATE users SET password_hash=?2 WHERE email=?1",
+        "UPDATE users SET password_hash=?2, totp_enc=NULL, recovery_codes='[]' WHERE email=?1",
         [email, &hash],
     )? == 0
     {
@@ -114,7 +118,7 @@ fn reset_password(cfg: config::Config, email: &str) -> Result<()> {
         "DELETE FROM sessions WHERE user_id=(SELECT id FROM users WHERE email=?1)",
         [email],
     )?;
-    println!("New password for {email}: {password}");
+    println!("New password for {email}: {password}\nTwo-factor sign-in is off for this account until you set it up again.");
     Ok(())
 }
 
@@ -132,13 +136,15 @@ async fn serve(cfg: config::Config) -> Result<()> {
         tracing::info!("finish the setup at {url}");
     }
     jobs::recover(&ctx)?;
+    tasks::recover(&ctx)?;
     for server in ctx
         .db
         .all::<models::Server>("SELECT * FROM servers WHERE is_local=0", [])?
     {
         ctx.tunnels.open(&ctx, &server);
     }
-    let worker = tokio::spawn(jobs::worker(ctx.clone()));
+    let worker = tokio::spawn(jobs::worker(ctx.clone(), jobs::Lane::Work));
+    let mail = tokio::spawn(jobs::worker(ctx.clone(), jobs::Lane::Notify));
     let monitor = tokio::spawn(monitor::run(ctx.clone()));
     tracing::info!("listening on http://{}", ctx.cfg.listen);
 
@@ -158,7 +164,7 @@ async fn serve(cfg: config::Config) -> Result<()> {
         .await?;
     // Applications keep running; interrupted jobs resume on the next start.
     let _ = tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        tokio::join!(worker, monitor)
+        tokio::join!(worker, mail, monitor)
     })
     .await;
     Ok(())

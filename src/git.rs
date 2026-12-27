@@ -80,7 +80,7 @@ pub async fn checkout(
             } else {
                 "oauth2"
             };
-            let basic = B64.encode(format!("{user}:{}", ctx.vault.unseal(&c.token_enc)?));
+            let basic = B64.encode(format!("{user}:{}", token(ctx, &c).await?));
             // Passed through the environment so it never shows up in the process list or on disk.
             env.push(("GIT_CONFIG_COUNT".into(), "1".into()));
             env.push((
@@ -193,11 +193,11 @@ pub fn api_base(provider: &str, base_url: &str) -> String {
     }
 }
 
-async fn api(
+pub async fn api(
     ctx: &Ctx,
     provider: &str,
     base: &str,
-    token: &str,
+    token: Option<&str>,
     method: Method,
     path: &str,
     body: Option<Value>,
@@ -206,8 +206,10 @@ async fn api(
         .http
         .request(method, format!("{}{path}", api_base(provider, base)))
         .timeout(Duration::from_secs(20))
-        .bearer_auth(token)
         .header("Accept", "application/json");
+    if let Some(token) = token {
+        req = req.bearer_auth(token);
+    }
     if let Some(b) = body {
         req = req.json(&b);
     }
@@ -236,6 +238,15 @@ async fn api(
     Ok(v)
 }
 
+/// The secret a connection authenticates with.
+async fn token(ctx: &Ctx, c: &GitConnection) -> Result<String> {
+    if c.app_id.is_some() {
+        crate::github_app::installation_token(ctx, c).await
+    } else {
+        ctx.vault.unseal(&c.token_enc)
+    }
+}
+
 async fn call(
     ctx: &Ctx,
     c: &GitConnection,
@@ -247,7 +258,7 @@ async fn call(
         ctx,
         &c.provider,
         &c.base_url,
-        &ctx.vault.unseal(&c.token_enc)?,
+        Some(&token(ctx, c).await?),
         method,
         path,
         body,
@@ -257,7 +268,7 @@ async fn call(
 
 /// Verifies a token and returns the account it belongs to.
 pub async fn whoami(ctx: &Ctx, provider: &str, base: &str, token: &str) -> Result<String> {
-    let v = api(ctx, provider, base, token, Method::GET, "/user", None).await?;
+    let v = api(ctx, provider, base, Some(token), Method::GET, "/user", None).await?;
     v["login"]
         .as_str()
         .or(v["username"].as_str())
@@ -285,17 +296,24 @@ pub async fn repositories(ctx: &Ctx, id: &str, query: &str) -> Result<Vec<Value>
         }
         return Ok(out);
     }
-    // GitHub offers no search limited to accessible repositories, so filter recent pages here.
-    for page in 1..=5 {
+    // GitHub offers no search limited to accessible repositories, so filter pages here.
+    let app = c.app_id.is_some();
+    let (path, pages) = if app {
+        ("/installation/repositories?", 10) // in no useful order, so all of them
+    } else {
+        ("/user/repos?sort=pushed&", 5)
+    };
+    for page in 1..=pages {
         let v = call(
             ctx,
             &c,
             Method::GET,
-            &format!("/user/repos?sort=pushed&per_page=100&page={page}"),
+            &format!("{path}per_page=100&page={page}"),
             None,
         )
         .await?;
-        let list = v.as_array().cloned().unwrap_or_default();
+        let list = if app { &v["repositories"] } else { &v };
+        let list = list.as_array().cloned().unwrap_or_default();
         for r in &list {
             if r["full_name"]
                 .as_str()
@@ -305,10 +323,11 @@ pub async fn repositories(ctx: &Ctx, id: &str, query: &str) -> Result<Vec<Value>
                                  "private": r["private"], "updated_at": r["pushed_at"] }));
             }
         }
-        if list.len() < 100 || out.len() >= 50 {
+        if list.len() < 100 || (!app && out.len() >= 50) {
             break;
         }
     }
+    out.sort_by(|a, b| b["updated_at"].as_str().cmp(&a["updated_at"].as_str()));
     out.truncate(50);
     Ok(out)
 }
@@ -337,6 +356,17 @@ pub async fn create_webhook(ctx: &Ctx, service: &Service) -> Result<()> {
     let Some((c, repo)) = linked(ctx, service) else {
         return Ok(());
     };
+    if let Some(app) = &c.app_id {
+        // The app has one webhook for all repositories.
+        if crate::github_app::find(ctx, app)?.webhooks == 0 {
+            bail!("GitHub could not reach this dashboard when it was connected. Set a dashboard domain, then connect GitHub again");
+        }
+        ctx.db.exec(
+            "UPDATE services SET webhook_id='app' WHERE id=?1",
+            [&service.id],
+        )?;
+        return Ok(());
+    }
     let url = format!("{}/api/v1/webhooks/{}", ctx.dashboard_url(), service.id);
     let secret = ctx.vault.unseal(&service.webhook_secret_enc)?;
     let path = format!("{}/hooks", repo_path(&c, &repo));
@@ -358,6 +388,9 @@ pub async fn delete_webhook(ctx: &Ctx, service: &Service) -> Result<()> {
     let (Some((c, repo)), Some(hook)) = (linked(ctx, service), &service.webhook_id) else {
         return Ok(());
     };
+    if c.app_id.is_some() {
+        return Ok(());
+    }
     call(
         ctx,
         &c,
@@ -436,7 +469,7 @@ pub async fn preview_comment(ctx: &Ctx, service: &Service, p: &Preview, text: &s
 
 // --- webhooks ---
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Hook {
     Push(Commit),
     PullRequest {

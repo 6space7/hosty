@@ -30,13 +30,15 @@ fn view(ctx: &Ctx, p: &Project) -> ApiResult<Value> {
     Ok(v)
 }
 
-pub async fn list(State(ctx): State<Ctx>) -> ApiResult {
+pub async fn list(State(ctx): State<Ctx>, Extension(auth): Extension<Auth>) -> ApiResult {
+    let hidden = teams::hidden(&ctx, &auth)?;
     let projects: Vec<Project> = ctx
         .db
         .all("SELECT * FROM projects ORDER BY created_at DESC", [])?;
     Ok(Json(
         projects
             .iter()
+            .filter(|p| !hidden.contains(&p.id))
             .map(|p| view(&ctx, p))
             .collect::<ApiResult<Vec<_>>>()?
             .into(),
@@ -51,6 +53,8 @@ pub async fn get_one(State(ctx): State<Ctx>, Path(id): Path<String>) -> ApiResul
 pub struct Body {
     name: Option<String>,
     description: Option<String>,
+    /// Empty for everyone
+    team_id: Option<String>,
 }
 
 pub async fn create(
@@ -65,6 +69,7 @@ pub async fn create(
         .filter(|n| !n.is_empty())
         .ok_or_else(|| bad("Give the project a name"))?
         .to_string();
+    let team = teams::choose(&ctx, &auth, &b.team_id.unwrap_or_default())?;
     let base = util::slugify(&name);
     let mut slug = base.clone();
     while ctx
@@ -76,13 +81,14 @@ pub async fn create(
     }
     let id = util::id("prj");
     ctx.db.exec(
-        "INSERT INTO projects VALUES (?1,?2,?3,?4,?5)",
+        "INSERT INTO projects (id, name, slug, description, created_at, team_id) VALUES (?1,?2,?3,?4,?5,?6)",
         rusqlite::params![
             id,
             name,
             slug,
             b.description.unwrap_or_default().trim(),
-            util::now()
+            util::now(),
+            team
         ],
     )?;
     ctx.activity(
@@ -98,10 +104,23 @@ pub async fn create(
 
 pub async fn update(
     State(ctx): State<Ctx>,
+    Extension(auth): Extension<Auth>,
     Path(id): Path<String>,
     Json(b): Json<Body>,
 ) -> ApiResult {
     let p = find(&ctx, &id)?;
+    if let Some(team) = &b.team_id {
+        if auth.level() != Access::Admin {
+            return Err(ApiError(
+                StatusCode::FORBIDDEN,
+                "Only administrators can move a project to another team".into(),
+            ));
+        }
+        ctx.db.exec(
+            "UPDATE projects SET team_id=?2 WHERE id=?1",
+            rusqlite::params![p.id, teams::choose(&ctx, &auth, team)?],
+        )?;
+    }
     let name = b
         .name
         .map(|n| n.trim().to_string())
@@ -151,22 +170,37 @@ pub struct Page {
 }
 
 const ACTIVITY: &str = "SELECT a.*, p.name AS project_name, p.slug AS project_slug FROM activity a LEFT JOIN projects p ON p.id=a.project_id";
+const VISIBLE: &str =
+    "(a.project_id IS NULL OR a.project_id NOT IN (SELECT value FROM json_each(?4)))";
 
-pub async fn activity(State(ctx): State<Ctx>, Query(q): Query<Page>) -> ApiResult {
+pub async fn activity(
+    State(ctx): State<Ctx>,
+    Extension(auth): Extension<Auth>,
+    Query(q): Query<Page>,
+) -> ApiResult {
+    let hidden = json!(teams::hidden(&ctx, &auth)?).to_string();
     let project = q.project.map(|p| find(&ctx, &p)).transpose()?.map(|p| p.id);
     let rows: Vec<Value> = ctx.db.all(
-        &format!("{ACTIVITY} WHERE (?1 IS NULL OR a.project_id=?1) AND a.id<?2 ORDER BY a.id DESC LIMIT ?3"),
-        rusqlite::params![project, q.before.unwrap_or(i64::MAX), q.limit.unwrap_or(50).clamp(1, 200)],
+        &format!("{ACTIVITY} WHERE (?1 IS NULL OR a.project_id=?1) AND a.id<?2 AND {VISIBLE} ORDER BY a.id DESC LIMIT ?3"),
+        rusqlite::params![project, q.before.unwrap_or(i64::MAX), q.limit.unwrap_or(50).clamp(1, 200), hidden],
     )?;
     Ok(Json(rows.into()))
 }
 
-pub async fn overview(State(ctx): State<Ctx>) -> ApiResult {
-    let Json(projects) = list(State(ctx.clone())).await?;
-    let deployments = super::deployments::rows(&ctx, "1=1 ORDER BY d.created_at DESC LIMIT 8", [])?;
-    let activity: Vec<Value> = ctx
-        .db
-        .all(&format!("{ACTIVITY} ORDER BY a.id DESC LIMIT 8"), [])?;
+pub async fn overview(State(ctx): State<Ctx>, Extension(auth): Extension<Auth>) -> ApiResult {
+    let Json(projects) = list(State(ctx.clone()), Extension(auth.clone())).await?;
+    let hidden = json!(teams::hidden(&ctx, &auth)?).to_string();
+    let deployments = super::deployments::rows(
+        &ctx,
+        "p.id NOT IN (SELECT value FROM json_each(?1)) ORDER BY d.created_at DESC LIMIT 8",
+        [&hidden],
+    )?;
+    let recent = Page {
+        project: None,
+        before: None,
+        limit: Some(8),
+    };
+    let Json(activity) = activity(State(ctx.clone()), Extension(auth), Query(recent)).await?;
     let mut list = Vec::new();
     for s in ctx
         .db
@@ -181,15 +215,24 @@ pub async fn overview(State(ctx): State<Ctx>) -> ApiResult {
 
 pub async fn events(
     State(ctx): State<Ctx>,
+    Extension(auth): Extension<Auth>,
 ) -> Sse<impl Stream<Item = Result<SseEvent, std::convert::Infallible>>> {
     let rx = ctx.events.subscribe();
     let shutdown = ctx.shutdown.clone();
     let stream = futures_util::stream::unfold(rx, move |mut rx| {
-        let shutdown = shutdown.clone();
+        let (ctx, auth, shutdown) = (ctx.clone(), auth.clone(), shutdown.clone());
         async move {
-            let event = tokio::select! {
-                e = rx.recv() => e,
-                _ = shutdown.cancelled() => return None,
+            let event = loop {
+                let event = tokio::select! {
+                    e = rx.recv() => e,
+                    _ = shutdown.cancelled() => return None,
+                };
+                let project = event.as_ref().ok().and_then(|e| e.project_id.as_ref());
+                let hidden = project
+                    .is_some_and(|p| teams::hidden(&ctx, &auth).map_or(true, |h| h.contains(p)));
+                if !hidden {
+                    break event;
+                }
             };
             use tokio::sync::broadcast::error::RecvError;
             let event = match event {

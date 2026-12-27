@@ -1,7 +1,7 @@
 name: Release
 on:
   push: { tags: ["v*"] }
-permissions: { contents: write }
+permissions: { contents: write, id-token: write, attestations: write }
 
 jobs:
   build:
@@ -30,5 +30,8 @@ jobs:
       - uses: actions/download-artifact@v5
         with: { merge-multiple: true, path: dist }
       - run: cd dist && sha256sum *.tar.gz > SHA256SUMS && cp ../install.sh .
+      # Lets anyone verify where a download was built: gh attestation verify <file> --repo 6space7/hosty
+      - uses: actions/attest-build-provenance@v4
+        with: { subject-path: "dist/*.tar.gz" }
       - run: gh release create "$GITHUB_REF_NAME" dist/* --generate-notes
         env: { GH_TOKEN: "${{ github.token }}" }

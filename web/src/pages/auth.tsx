@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Navigate, useLocation, useNavigate, useSearchParams } from "react-router";
-import { api, queryClient, useApi } from "../lib/api";
+import { api, type ApiError, queryClient, useApi } from "../lib/api";
 import { Button, Field, Input, Notice } from "../ui";
 
 function Frame({ title, text, children }: { title: string; text: string; children: ReactNode }) {
@@ -19,6 +19,7 @@ function Frame({ title, text, children }: { title: string; text: string; childre
 function useSubmit(path: string, to: string) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [needsCode, setNeedsCode] = useState(false);
   const go = useNavigate();
   const submit = async (body: unknown) => {
     setBusy(true);
@@ -28,23 +29,27 @@ function useSubmit(path: string, to: string) {
       await queryClient.invalidateQueries({ queryKey: ["/status"] });
       go(to, { replace: true });
     } catch (e) {
-      setError((e as Error).message);
+      const again = (e as ApiError).body?.two_factor === true;
+      // The first request for a code is a question, not a mistake.
+      setError(again && !needsCode ? "" : (e as Error).message);
+      setNeedsCode(again);
       setBusy(false);
     }
   };
-  return { error, busy, submit };
+  return { error, busy, submit, needsCode };
 }
 
 export function Login() {
   const from = (useLocation().state as { from?: string } | null)?.from ?? "/";
   const status = useApi<{ needs_setup: boolean }>("/status");
-  const { error, busy, submit } = useSubmit("/login", from);
+  const { error, busy, submit, needsCode } = useSubmit("/login", from);
   if (status.data?.needs_setup) return <Navigate to="/setup" replace />;
   return (
     <Frame title="Sign in to Hosty" text="Use the account your administrator created.">
       <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); submit(Object.fromEntries(new FormData(e.currentTarget))); }}>
         <Field label="Email">{(id) => <Input id={id} name="email" type="email" required autoFocus autoComplete="username" />}</Field>
         <Field label="Password">{(id) => <Input id={id} name="password" type="password" required autoComplete="current-password" />}</Field>
+        {needsCode && <div className="enter"><Field label="Code" hint="From your authenticator app, or one of your recovery codes">{(id) => <Input id={id} name="code" required autoFocus autoComplete="one-time-code" className="font-mono" />}</Field></div>}
         {error && <div role="alert"><Notice tone="bad">{error}</Notice></div>}
         <Button type="submit" variant="primary" busy={busy} className="w-full">Sign in</Button>
       </form>

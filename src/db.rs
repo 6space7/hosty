@@ -6,7 +6,14 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 use std::{path::Path, sync::Mutex};
 
-const MIGRATIONS: &[&str] = &[include_str!("../migrations/001_init.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/001_init.sql"),
+    include_str!("../migrations/002_github_apps.sql"),
+    include_str!("../migrations/003_notifications.sql"),
+    include_str!("../migrations/004_two_factor.sql"),
+    include_str!("../migrations/005_tasks.sql"),
+    include_str!("../migrations/006_teams.sql"),
+];
 
 pub struct Db(Mutex<Connection>);
 
@@ -40,7 +47,7 @@ impl Db {
     pub fn all<T: DeserializeOwned>(&self, sql: &str, params: impl Params) -> Result<Vec<T>> {
         let conn = self.conn();
         let mut stmt = conn.prepare_cached(sql)?;
-        let names: Vec<String> = stmt.column_names().into_iter().map(String::from).collect();
+        let names: Vec<String> = stmt.column_names().map(String::from).collect();
         let mut rows = stmt.query(params)?;
         let mut out = Vec::new();
         while let Some(row) = rows.next()? {

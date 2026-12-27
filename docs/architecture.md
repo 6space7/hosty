@@ -24,6 +24,8 @@ browser, CLI, MCP client ──▶ hosty (Axum, SQLite, job queue, monitor)
 | `src/jobs.rs` | The job queue |
 | `src/monitor.rs` | Health reconciliation, metrics, schedules, cleanup |
 | `src/engines.rs`, `backup.rs`, `s3.rs` | Databases, backups, S3 |
+| `src/git.rs`, `github_app.rs` | GitHub and GitLab: repositories, webhooks, the GitHub App and its short-lived tokens |
+| `src/notify.rs`, `tasks.rs`, `totp.rs` | Notifications, scheduled commands, two-factor codes |
 | `src/mcp.rs`, `cli.rs` | The MCP server and the command line client, both on top of the REST API |
 | `web/` | The React dashboard, embedded into the binary at build time |
 | `web/src/lib/look.ts`, `web/src/index.css` | Themes: the choice is kept per browser, colours are variables per theme and mode, and the few layout differences ask `useLook()` |
@@ -55,6 +57,10 @@ Services with a volume or a public port cannot run twice at once. They are stopp
 
 **Switching traffic without a reload.** A Caddy reload drops a few connections on a busy server. Container addresses are therefore kept in small files that Caddy reads per request. A deployment replaces those files. Caddy reloads only when domains, certificates or the number of replicas change.
 
+## Permissions
+
+The `guard` in `src/api/mod.rs` compares each request with the access column of the route table. For a route that names a project or something inside one, `teams::scope` first replaces the account's role with its role in that project, or answers 404 if the project is hidden from it. A test checks that no route with an id escapes this. Lists filter with `teams::hidden`.
+
 ## Failure recovery
 
 - **Hosty stops.** Containers and Caddy keep running. Interrupted jobs are queued again on start and a half-finished release is cleaned up first.
@@ -71,6 +77,5 @@ SQLite replaces a database server and a queue. The Docker client covers only the
 These are the places where larger features attach:
 
 - **Remote builds**: `deploy/build.rs` receives a Docker target and only that decides where a build runs. A build server needs a target that differs from the runtime server and a registry to pass the image through.
-- **Teams**: every permission check goes through the access column of the route table. Projects need an owning team, and the check needs the project in question.
 - **Hosted control plane**: remote servers need no agent, so the control plane does not have to run where applications do. More than one control plane instance would need a different database; all SQL is behind `db.rs` helpers, and jobs are claimed in a transaction.
 - **Several servers for one service**: a service has one `server_id` today. Replicas elsewhere need a network between servers and a proxy that reaches them.

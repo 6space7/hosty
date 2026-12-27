@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suites: [railpack releases, postgres storage, compose templates, previews domains access cli, remote recovery]
+        suites: [railpack releases, postgres storage, compose templates, previews github domains access cli, remote recovery notifications tasks]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5

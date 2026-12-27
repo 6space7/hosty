@@ -1,7 +1,7 @@
 // Shared helpers: a disposable Hosty instance, an API client and a mock Git forge.
 import { spawn, execFileSync, execFile } from "node:child_process";
 import { createServer } from "node:http";
-import { createHmac } from "node:crypto";
+import { createHmac, generateKeyPairSync, randomBytes, verify } from "node:crypto";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, openSync } from "node:fs";
 import { request } from "node:http";
 import { request as requestTls } from "node:https";
@@ -167,7 +167,9 @@ export async function cleanup() {
   if (containers.length) await docker("rm", "-fv", ...containers);
   const volumes = await list("volume", "ls", "-q", ...filter);
   if (volumes.length) await docker("volume", "rm", "-f", ...volumes);
-  for (const n of await list("network", "ls", "-q", ...filter)) await docker("network", "rm", n);
+  // The own network of a Compose stack carries no label of ours either.
+  const networks = [...(await list("network", "ls", "-q", ...filter)), ...(await list("network", "ls", "-q", "--filter", `name=^${NS}-`))];
+  for (const n of new Set(networks)) await docker("network", "rm", n);
   // Images built by Compose carry no label of ours, only the name.
   const images = [...(await list("images", "-q", ...filter)), ...(await list("images", "-q", "--filter", `reference=${NS}/*`))];
   if (images.length) await docker("rmi", "-f", ...new Set(images));
@@ -182,6 +184,7 @@ export class Forge {
     this.statuses = [];
     this.comments = [];
     this.nextId = 1;
+    this.apps = new Map(); // GitHub Apps by id
   }
   async start() {
     this.server = createServer((req, res) => this.handle(req, res));
@@ -239,11 +242,12 @@ export class Forge {
     let raw = "";
     req.on("data", (c) => (raw += c));
     req.on("end", () => {
+      if (this.githubApp(req, res, url, raw)) return;
       const send = (status, v) => {
         res.writeHead(status, { "content-type": "application/json" });
         res.end(JSON.stringify(v));
       };
-      if (req.headers.authorization !== `Bearer ${Forge.TOKEN}`) return send(401, { message: "Bad credentials" });
+      if (!this.valid((req.headers.authorization ?? "").replace("Bearer ", ""))) return send(401, { message: "Bad credentials" });
       const body = raw ? JSON.parse(raw) : {};
       const p = decodeURIComponent(url.pathname);
       if (p.endsWith("/user")) return send(200, { login: "ada", username: "ada" });
@@ -270,10 +274,86 @@ export class Forge {
       send(404, { message: "Not Found" });
     });
   }
+  /**
+   * GitHub's side of the app manifest flow and the API apps use. Pages answer like a person who
+   * confirms everything. App tokens are verified for real.
+   */
+  githubApp(req, res, url, raw) {
+    const p = url.pathname;
+    const json = (status, v) => {
+      res.writeHead(status, { "content-type": "application/json" });
+      res.end(v === undefined ? "" : JSON.stringify(v));
+      return true;
+    };
+    const page = (label, target) => {
+      res.writeHead(200, { "content-type": "text/html" });
+      res.end(`<!doctype html><title>Fake GitHub</title><a href="${target.replaceAll("&", "&amp;")}">${label}</a>`);
+      return true;
+    };
+    const create = p.match(/^(?:\/organizations\/([^/]+))?\/settings\/apps\/new$/);
+    if (create && req.method === "POST") {
+      const manifest = JSON.parse(new URLSearchParams(raw).get("manifest"));
+      const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+      const id = this.nextId++;
+      const slug = manifest.name.toLowerCase();
+      const app = { id, slug, manifest, publicKey, code: `code${id}`, secret: `hook-secret-${id}`, installed: null, owner: create[1] ?? "ada", isOrg: !!create[1], pem: privateKey.export({ type: "pkcs1", format: "pem" }) };
+      this.apps.set(id, app);
+      return page("Create GitHub App", `${manifest.redirect_url}?code=${app.code}&state=${url.searchParams.get("state")}`);
+    }
+    const install = p.match(/^\/github-apps\/([^/]+)\/installations\/new$/);
+    if (install) {
+      const app = [...this.apps.values()].find((a) => a.slug === install[1]);
+      app.installed = this.nextId++;
+      return page("Install", `${app.manifest.setup_url}&installation_id=${app.installed}&setup_action=install`);
+    }
+    const api = p.replace("/api/v3", "");
+    const convert = api.match(/^\/app-manifests\/(\w+)\/conversions$/);
+    if (convert) {
+      const app = [...this.apps.values()].find((a) => a.code === convert[1]);
+      if (!app) return json(404, { message: "Not Found" });
+      app.code = null; // works once
+      return json(201, { id: app.id, slug: app.slug, name: app.manifest.name, owner: { login: app.owner, type: app.isOrg ? "Organization" : "User" }, html_url: `${this.url}/github-apps/${app.slug}`, pem: app.pem, webhook_secret: app.secret });
+    }
+    const token = (req.headers.authorization ?? "").replace("Bearer ", "");
+    if (api === "/installation/repositories") {
+      const app = [...this.apps.values()].find((a) => a.token === token);
+      if (!app) return json(401, { message: "Bad credentials" });
+      return json(200, { total_count: 1, repositories: [{ full_name: "ada/private", clone_url: this.cloneUrl("ada/private"), default_branch: "main", private: true, pushed_at: "2026-01-01T00:00:00Z" }] });
+    }
+    if (api !== "/app" && !api.startsWith("/app/")) return false;
+    const [head, claims, signature] = token.split(".");
+    const { iss, iat, exp } = JSON.parse(Buffer.from(claims ?? "", "base64url").toString() || "{}");
+    const app = this.apps.get(Number(iss));
+    const now = Date.now() / 1000;
+    if (!app || iat > now || exp < now || exp - iat > 600 || !verify("sha256", Buffer.from(`${head}.${claims}`), app.publicKey, Buffer.from(signature, "base64url"))) return json(401, { message: "A JSON web token could not be decoded" });
+    if (api === "/app/hook/config" && req.method === "PATCH") {
+      app.hookUrl = JSON.parse(raw).url;
+      return json(200, {});
+    }
+    if (api === "/app/installations") return json(200, app.installed ? [{ id: app.installed, account: { login: app.owner }, html_url: `${this.url}/settings/installations/${app.installed}` }] : []);
+    if (api === `/app/installations/${app.installed}/access_tokens`) {
+      app.token = `ghs_${randomBytes(12).toString("hex")}`;
+      return json(201, { token: app.token, expires_at: new Date(Date.now() + 3_600_000).toISOString() });
+    }
+    if (api === `/app/installations/${app.installed}` && req.method === "DELETE") {
+      app.installed = app.token = null;
+      return json(204);
+    }
+    return json(404, { message: "Not Found" });
+  }
+  /** Is this a token some client may use: the personal one, or one of an installed app. */
+  valid = (token) => token === Forge.TOKEN || [...this.apps.values()].some((a) => a.token && a.token === token);
+  /** Delivers an event of an app to the address in its manifest. */
+  async appEvent(hosty, app, event, payload, secret = app.secret) {
+    const body = JSON.stringify({ installation: { id: app.installed }, ...payload });
+    const signature = "sha256=" + createHmac("sha256", secret).update(body).digest("hex");
+    const res = await fetch(hosty.base + new URL(app.manifest.hook_attributes.url).pathname, { method: "POST", headers: { "content-type": "application/json", "x-github-event": event, "x-hub-signature-256": signature }, body });
+    return { status: res.status, ...(await res.json()) };
+  }
   smartHttp(req, res, url) {
     if (url.pathname.startsWith("/ada/private")) {
       const user = Buffer.from((req.headers.authorization ?? "").replace("Basic ", ""), "base64").toString();
-      if (user.split(":")[1] !== Forge.TOKEN) {
+      if (!this.valid(user.split(":")[1])) {
         res.writeHead(401, { "www-authenticate": "Basic" });
         return res.end();
       }
@@ -348,3 +428,12 @@ export const dockerApp = (version, extra = "") => ({
   ...nodeApp(version, extra),
   Dockerfile: "FROM node:24-alpine\nWORKDIR /app\nCOPY . .\nEXPOSE 3000\nCMD [\"node\", \"server.js\"]\n",
 });
+
+/** The current code of an authenticator app, or a later one. */
+export function totp(secret, ahead = 0) {
+  const bits = [...secret].map((c) => "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c).toString(2).padStart(5, "0")).join("");
+  const step = Buffer.alloc(8);
+  step.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000) + ahead));
+  const mac = createHmac("sha1", Buffer.from(bits.match(/.{8}/g).map((b) => parseInt(b, 2)))).update(step).digest();
+  return String((mac.readUInt32BE(mac[19] & 15) & 0x7fffffff) % 1_000_000).padStart(6, "0");
+}

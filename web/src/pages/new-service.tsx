@@ -2,7 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Box, Database, FileCode2, GitBranch, Layers, Lock, Search, Terminal, type LucideIcon } from "lucide-react";
 import { useDeferredValue, useEffect, useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
-import { api, useAction, useApi, type Config, type Detection, type Engine, type GitConnection, type Repo, type Server, type Service, type Source, type Template } from "../lib/api";
+import { ConnectGithub } from "./github";
+import { api, useAction, useApi, useCan, type Config, type Detection, type Engine, type GitConnection, type Repo, type Server, type Service, type Source, type Template } from "../lib/api";
 import { cx } from "../lib/format";
 import { Button, buttonClass, cardClass, CopyButton, Empty, Field, Form, Input, List, Notice, Page, Select, Skeleton, Textarea, Toggle } from "../ui";
 import { TemplateIcon } from "../ui/brand";
@@ -89,6 +90,7 @@ function FromGit() {
 }
 
 function PickRepo({ onPick }: { onPick: (s: Extract<Source, { type: "git" }>) => void }) {
+  const can = useCan();
   const connections = useApi<GitConnection[]>("/git/connections").data;
   const [connection, setConnection] = useState("");
   const [query, setQuery] = useState("");
@@ -99,7 +101,13 @@ function PickRepo({ onPick }: { onPick: (s: Extract<Source, { type: "git" }>) =>
   return (
     <div className="space-y-8">
       {connections?.length === 0 && (
-        <Notice tone="idle">Connect GitHub or GitLab to list your repositories, deploy on every push and preview pull requests. <Link to="/settings/git" className="font-medium text-accent hover:underline">Connect an account</Link></Notice>
+        <div className="pane p-5">
+          <h2 className="font-medium">Deploy your own repositories</h2>
+          <p className="mt-1 mb-4 text-muted">Connect GitHub to pick from your repositories, deploy on every push and preview pull requests.</p>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            {can.admin ? <><ConnectGithub /><Link to="/settings/git" className="text-muted hover:text-ink hover:underline">Use GitLab or a token</Link></> : <span className="text-muted">Ask an administrator to connect an account.</span>}
+          </div>
+        </div>
       )}
       {active && (
         <div>

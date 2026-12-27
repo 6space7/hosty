@@ -1,3 +1,4 @@
+import { TeamField } from "./teams";
 import { Boxes, ChevronRight, Globe, Plus, ScrollText } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Link, Outlet, useNavigate, useOutletContext, useParams, useSearchParams } from "react-router";
@@ -201,7 +202,8 @@ export function Settings() {
   const go = useNavigate();
   const [name, setName] = useState(p.name);
   const [description, setDescription] = useState(p.description);
-  const save = useAction(() => api("PATCH", `/projects/${p.id}`, { name, description }), "Project saved");
+  const [team, setTeam] = useState(p.team_id ?? "");
+  const save = useAction(() => api("PATCH", `/projects/${p.id}`, { name, description, ...(can.admin && { team_id: team }) }), "Project saved");
   const remove = useAction(() => api("DELETE", `/projects/${p.id}`), () => go("/"));
   if (!can.write) return <Page title="Settings"><Notice tone="idle">Your role can view this project but not change it.</Notice></Page>;
   return (
@@ -210,6 +212,7 @@ export function Settings() {
         <Form onSubmit={() => save.mutate()} busy={save.isPending} disabled={!name.trim()}>
           <Field label="Name">{(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} />}</Field>
           <Field label="Description">{(id) => <Textarea id={id} rows={2} className="font-sans" value={description} onChange={(e) => setDescription(e.target.value)} />}</Field>
+          {can.admin && <TeamField value={team} onChange={setTeam} />}
         </Form>
         <div className="flex flex-wrap items-center justify-between gap-4 pane p-5 sm:p-6">
           <div><h2 className="text-lg font-semibold">Delete project</h2><p className="text-muted">Removes every service with its data and local backups.</p></div>

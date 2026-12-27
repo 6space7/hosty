@@ -60,7 +60,7 @@ export function ServiceLayout() {
   const state = serviceState(s);
   const tabs = [
     ["", "Overview"], ["/deployments", "Deployments"], ["/variables", "Variables"], ...(s.kind === "database" ? [] : [["/domains", "Domains"]]),
-    ["/logs", "Logs"], ["/metrics", "Metrics"], ["/backups", "Backups"], ["/settings", "Settings"],
+    ["/logs", "Logs"], ["/metrics", "Metrics"], ["/backups", "Backups"], ["/tasks", "Tasks"], ["/settings", "Settings"],
   ];
   return (
     <Page up={[[`/p/${s.project.slug}`, s.project.name]]}

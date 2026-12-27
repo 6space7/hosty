@@ -1,6 +1,6 @@
 //! Servers, Git accounts, registries, backup storage and instance settings.
 use super::*;
-use crate::{deploy, git, jobs, models::*, proxy, s3, servers as srv, util};
+use crate::{deploy, git, github_app, jobs, models::*, proxy, s3, servers as srv, util};
 use axum::extract::{Path, Query};
 use axum::Extension;
 use serde::Deserialize;
@@ -22,7 +22,12 @@ pub async fn servers(State(ctx): State<Ctx>) -> ApiResult {
     Ok(Json(out.into()))
 }
 
-pub async fn server(State(ctx): State<Ctx>, Path(id): Path<String>) -> ApiResult {
+pub async fn server(
+    State(ctx): State<Ctx>,
+    Extension(auth): Extension<Auth>,
+    Path(id): Path<String>,
+) -> ApiResult {
+    let hidden = teams::hidden(&ctx, &auth)?;
     let s = find_server(&ctx, &id)?;
     let mut v = srv::details(&ctx, &s).await;
     let services: Vec<Service> = ctx.db.all(
@@ -31,6 +36,7 @@ pub async fn server(State(ctx): State<Ctx>, Path(id): Path<String>) -> ApiResult
     )?;
     v["services"] = services
         .iter()
+        .filter(|s| !hidden.contains(&s.project_id))
         .map(|s| super::services::view(&ctx, s))
         .collect::<ApiResult<Vec<_>>>()?
         .into();
@@ -105,11 +111,12 @@ pub async fn create_server(
         None,
     );
     ctx.emit("server", None, None, Some(&id));
-    server(State(ctx), Path(id)).await
+    server(State(ctx), Extension(auth), Path(id)).await
 }
 
 pub async fn update_server(
     State(ctx): State<Ctx>,
+    Extension(auth): Extension<Auth>,
     Path(id): Path<String>,
     Json(b): Json<ServerBody>,
 ) -> ApiResult {
@@ -127,7 +134,7 @@ pub async fn update_server(
         rusqlite::params![id, name, host, b.ssh_port.unwrap_or(s.ssh_port), user],
     )?;
     ctx.emit("server", None, None, Some(&id));
-    server(State(ctx), Path(id)).await
+    server(State(ctx), Extension(auth), Path(id)).await
 }
 
 pub async fn delete_server(
@@ -215,7 +222,8 @@ pub async fn create_connection(
         "gitlab" => "https://gitlab.com",
         _ => return Err(bad("Choose GitHub or GitLab")),
     };
-    let base = match b.base_url.trim().trim_end_matches('/') {
+    let base = b.base_url.trim().trim_end_matches('/');
+    let base = match base.strip_suffix("/api/v3").unwrap_or(base) {
         "" | "https://github.com" => default.to_string(),
         url if url.starts_with("https://") || url.starts_with("http://") => url.to_string(),
         _ => return Err(bad("The address must start with https://")),
@@ -231,7 +239,7 @@ pub async fn create_connection(
         "GitLab"
     };
     ctx.db.exec(
-        "INSERT INTO git_connections VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        "INSERT INTO git_connections (id, provider, name, base_url, token_enc, account, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
         rusqlite::params![
             id,
             b.provider,
@@ -256,27 +264,20 @@ pub async fn create_connection(
 }
 
 pub async fn delete_connection(State(ctx): State<Ctx>, Path(id): Path<String>) -> ApiResult {
-    let used = ctx
+    let c: GitConnection = ctx
         .db
-        .scalar::<i64>(
-            "SELECT count(*) FROM services WHERE json_extract(config,'$.source.connection_id')=?1",
-            [&id],
-        )?
-        .unwrap_or(0);
+        .one("SELECT * FROM git_connections WHERE id=?1", [&id])?
+        .ok_or_else(|| not_found("Connection"))?;
+    let used = github_app::used_by(&ctx, &id)?;
     if used > 0 {
         return Err(conflict(format!(
             "{used} service(s) still use this connection"
         )));
     }
-    if ctx
-        .db
-        .exec("DELETE FROM git_connections WHERE id=?1", [&id])?
-        == 0
-    {
-        Err(not_found("Connection"))
-    } else {
-        ok()
-    }
+    github_app::uninstall(&ctx, &c).await.map_err(invalid)?;
+    ctx.db
+        .exec("DELETE FROM git_connections WHERE id=?1", [&id])?;
+    ok()
 }
 
 #[derive(Deserialize)]
@@ -517,6 +518,10 @@ pub async fn update_settings(
         .all::<Server>("SELECT * FROM servers WHERE status='online'", [])?
     {
         proxy::sync(&ctx, &s.id).await?;
+    }
+    if b["dashboard_domain"].is_string() {
+        let ctx = ctx.clone();
+        tokio::spawn(async move { github_app::update_hooks(&ctx).await });
     }
     ctx.activity(
         &auth.user.name,

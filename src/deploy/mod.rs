@@ -687,6 +687,8 @@ impl Run<'_> {
             "NetworkMode": network,
             // Turned on once healthy; until then a crash must stay visible with its exit code.
             "RestartPolicy": { "Name": "no" },
+            // Far more than any service needs, and few enough that a runaway one spares the others.
+            "PidsLimit": 4096,
             "LogConfig": { "Type": "local", "Config": { "max-size": "10m", "max-file": "3" } },
             "Binds": volumes.iter().map(|v| format!("{}:{}", v.name, v.mount_path)).collect::<Vec<_>>(),
         });

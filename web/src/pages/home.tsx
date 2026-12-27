@@ -1,3 +1,4 @@
+import { TeamField } from "./teams";
 import { FolderPlus, Plus } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router";
@@ -98,13 +99,15 @@ export function NewProject() {
   const go = useNavigate();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
-  const create = useAction(() => api<Project>("POST", "/projects", { name, description }), (p) => go(`/p/${p.slug}/new`));
+  const [team, setTeam] = useState("");
+  const create = useAction(() => api<Project>("POST", "/projects", { name, description, team_id: team }), (p) => go(`/p/${p.slug}/new`));
   return (
     <Page title="New project" description="Everything in a project shares a private network and variables.">
       <div className="max-w-xl">
         <Form onSubmit={() => create.mutate()} busy={create.isPending} action="Continue" disabled={!name.trim()}>
           <Field label="Name">{(id) => <Input id={id} autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Acme shop" />}</Field>
           <Field label="Description" hint="Optional">{(id) => <Input id={id} value={description} onChange={(e) => setDescription(e.target.value)} />}</Field>
+          <TeamField value={team} onChange={setTeam} />
         </Form>
       </div>
     </Page>

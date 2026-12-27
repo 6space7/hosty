@@ -204,6 +204,17 @@ pub async fn up(run: &Run<'_>, config: &Value) -> Result<Vec<String>> {
     for (_, s) in config["services"].as_object_mut().into_iter().flatten() {
         s.as_object_mut().map(|s| s.remove("build"));
     }
+    for (key, n) in config["networks"].as_object_mut().into_iter().flatten() {
+        let plain = n["external"] != true
+            && n["ipam"]["config"].is_null()
+            && (n["driver"].is_null() || n["driver"] == "bridge");
+        let Some(name) = n["name"].as_str().filter(|_| plain && key != "hosty") else {
+            continue;
+        };
+        if let Some(subnet) = run.docker.subnet_for(name).await? {
+            n["ipam"]["config"] = json!([{ "subnet": subnet }]);
+        }
+    }
     // Registries drop connections now and then; pulling again resumes from the finished layers.
     for attempt in 1..=3 {
         if compose(

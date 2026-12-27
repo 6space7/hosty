@@ -13,6 +13,7 @@ import * as P from "./pages/project";
 import * as S from "./pages/service";
 import { SettingsPage } from "./pages/settings";
 import { Shell } from "./shell";
+import { Tasks } from "./pages/tasks";
 import { buttonClass, Loading } from "./ui";
 import { Toasts } from "./ui/toast";
 
@@ -59,6 +60,7 @@ createRoot(document.getElementById("root")!).render(
               <Route path="logs" element={<S.Logs />} />
               <Route path="metrics" element={<S.Metrics />} />
               <Route path="backups" element={<S.Backups />} />
+              <Route path="tasks" element={<Tasks />} />
               <Route path="settings" element={<S.Settings />} />
             </Route>
             <Route path="d/:id" element={<DeploymentPage />} />

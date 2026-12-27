@@ -2,7 +2,7 @@ import { Activity, Boxes, ChevronsUpDown, Database, Globe, KeyRound, LayoutGrid,
 import { Dialog as RDialog } from "radix-ui";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router";
-import { api, queryClient, useApi, useCan, useLiveUpdates, useMe, type Project, type Server, type Service } from "./lib/api";
+import { api, useCurrentProject, queryClient, useApi, useCan, useLiveUpdates, useMe, type Project, type Server, type Service } from "./lib/api";
 import { bytes, cx } from "./lib/format";
 import { setLook, STYLES, useLook } from "./lib/look";
 import { CpuSpark } from "./pages/metrics";
@@ -13,17 +13,6 @@ import { Glide } from "./ui/motion";
 const kindIcon: Record<Service["kind"], LucideIcon> = { app: Rocket, database: Database, compose: Layers };
 
 /** The project on screen, whether we are on its pages, on a service or on a deployment. */
-function useCurrentProject() {
-  const { pathname } = useLocation();
-  const [, area, id] = pathname.split("/");
-  const projects = useApi<Project[]>("/projects");
-  const deployment = useApi<{ project_id: string; service_id: string }>(area === "d" ? `/deployments/${id}` : null);
-  const project = projects.data?.find((p) =>
-    area === "p" ? p.id === id || p.slug === id : area === "s" ? p.services.some((s) => s.id === id) : area === "d" ? p.id === deployment.data?.project_id : false);
-  const serviceId = area === "s" ? id : area === "d" ? deployment.data?.service_id : undefined;
-  return { project, projects: projects.data ?? [], service: project?.services.find((s) => s.id === serviceId) };
-}
-
 // --- navigation ---
 
 type Place = [to: string, label: string, icon: LucideIcon];

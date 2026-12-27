@@ -45,8 +45,6 @@ pub async fn serve(uri: Uri, headers: HeaderMap) -> Response {
         .header(header::CONTENT_TYPE, mime(path))
         .header(header::CACHE_CONTROL, cache)
         .header(header::VARY, "Accept-Encoding")
-        .header("X-Content-Type-Options", "nosniff")
-        .header("Referrer-Policy", "same-origin")
         .header(
             "Content-Security-Policy",
             "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",

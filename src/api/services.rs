@@ -49,13 +49,15 @@ pub fn view(ctx: &Ctx, s: &Service) -> ApiResult<Value> {
     Ok(v)
 }
 
-pub async fn list(State(ctx): State<Ctx>) -> ApiResult {
+pub async fn list(State(ctx): State<Ctx>, Extension(auth): Extension<Auth>) -> ApiResult {
+    let hidden = teams::hidden(&ctx, &auth)?;
     let all: Vec<Service> = ctx.db.all(
         "SELECT * FROM services WHERE desired_state<>'deleting' ORDER BY created_at",
         [],
     )?;
     Ok(Json(
         all.iter()
+            .filter(|s| !hidden.contains(&s.project_id))
             .map(|s| view(&ctx, s))
             .collect::<ApiResult<Vec<_>>>()?
             .into(),

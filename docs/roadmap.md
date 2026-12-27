@@ -2,12 +2,8 @@
 
 What Hosty does not do yet, roughly in the order it seems useful. Issues and discussion are welcome before you start on one.
 
-- **GitHub App.** Accounts are connected with an access token today. An App would allow one-click installation and narrower permissions.
-- **Notifications** for failed deployments, unhealthy services and failed backups, by email and webhook.
-- **Scheduled commands** inside a service.
 - **Build servers**, so small servers never build.
-- **Teams** that own projects, with roles per project.
-- **Two-factor sign-in** and single sign-on.
+- **Single sign-on.**
 - **Databases in previews**: a preview gets its own variables, but not its own copy of a database.
 - **Point-in-time recovery** for PostgreSQL.
 - **Replicas on several servers** with a private network between them.

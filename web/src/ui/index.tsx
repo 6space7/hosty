@@ -106,7 +106,7 @@ export function Toggle({ label, hint, checked, onChange, disabled }: { label: st
 
 type Tone = "ok" | "warn" | "bad" | "busy" | "idle";
 const STATES: Record<string, [Tone, string]> = {
-  ready: ["ok", "Ready"], failed: ["bad", "Failed"], canceled: ["idle", "Canceled"], queued: ["idle", "Queued"], building: ["busy", "Building"], deploying: ["busy", "Deploying"],
+  ready: ["ok", "Ready"], succeeded: ["ok", "Succeeded"], failed: ["bad", "Failed"], canceled: ["idle", "Canceled"], queued: ["idle", "Queued"], building: ["busy", "Building"], deploying: ["busy", "Deploying"],
   running: ["ok", "Running"], degraded: ["warn", "Degraded"], crashed: ["bad", "Crashed"], stopped: ["idle", "Stopped"], new: ["idle", "Not deployed"], unknown: ["idle", "Checking"],
   live: ["ok", "Live"], replaced: ["idle", "Replaced"],
   online: ["ok", "Online"], offline: ["bad", "Offline"], provisioning: ["busy", "Preparing"], pending: ["busy", "Connecting"],

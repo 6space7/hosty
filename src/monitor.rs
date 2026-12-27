@@ -4,7 +4,7 @@ use crate::{
     app::{Ctx, Health},
     backup, deploy,
     models::*,
-    proxy, servers, util,
+    proxy, servers, tasks, util,
 };
 use anyhow::Result;
 use serde_json::Value;
@@ -17,6 +17,8 @@ struct State {
     hosts: HashMap<String, (i64, servers::HostSample)>,
     /// service id → (failed repairs, earliest next attempt)
     repairs: HashMap<String, (u32, i64)>,
+    /// services whose crash was reported → since when they are healthy again
+    down: HashMap<String, Option<i64>>,
     last_schedule: i64,
     last_hourly: i64,
 }
@@ -50,6 +52,9 @@ pub async fn run(ctx: Ctx) {
             state.last_schedule = now;
             if let Err(e) = backup::run_schedules(&ctx) {
                 tracing::error!("backup schedules: {e:#}");
+            }
+            if let Err(e) = tasks::run_due(&ctx) {
+                tracing::error!("scheduled commands: {e:#}");
             }
         }
         if now - state.last_hourly >= 3_600_000 {
@@ -327,7 +332,8 @@ async fn reconcile(
             Some(&service.id),
             None,
         );
-        if label == "crashed" && previous.is_none_or(|p| p.state != "crashed") {
+        if label == "crashed" && !state.down.contains_key(&service.id) {
+            state.down.insert(service.id.clone(), None);
             ctx.activity(
                 "Hosty",
                 "service.crashed",
@@ -339,9 +345,30 @@ async fn reconcile(
     }
     if healthy {
         state.repairs.remove(&service.id);
+        // Something that keeps crashing also runs for a moment each time.
+        let steady = 2_000 * ctx.cfg.monitor_interval.max(2) as i64;
+        let now = util::now();
+        let back = state.down.get_mut(&service.id);
+        if back.is_some_and(|since| now - *since.get_or_insert(now) >= steady) {
+            state.down.remove(&service.id);
+            ctx.activity(
+                "Hosty",
+                "service.recovered",
+                &format!("{} is running again", service.name),
+                Some(&service.project_id),
+                Some(&service.id),
+            );
+        }
         return Ok(());
     }
-    if busy || service.desired_state != "running" {
+    if service.desired_state != "running" {
+        state.down.remove(&service.id); // stopped on purpose
+        return Ok(());
+    }
+    if let Some(since) = state.down.get_mut(&service.id) {
+        *since = None;
+    }
+    if busy {
         return Ok(());
     }
     let (failures, next) = state.repairs.get(&service.id).copied().unwrap_or((0, 0));
@@ -375,13 +402,6 @@ async fn reconcile(
             tracing::warn!("starting stopped container of {}", service.name);
             docker.start(&id).await?;
         }
-        ctx.activity(
-            "Hosty",
-            "service.recovered",
-            &format!("{} was started again", service.name),
-            Some(&service.project_id),
-            Some(&service.id),
-        );
     }
     Ok(())
 }

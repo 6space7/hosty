@@ -22,13 +22,17 @@ The installer adds Docker if it is missing, starts Hosty as a service, and print
 
 **Release safely.** New versions start next to the old one and get traffic once they are healthy. A release that fails never replaces a working one. Going back restores the exact image, settings and variables.
 
-**Preview pull requests.** With a GitHub or GitLab account connected, every push deploys and every pull request gets its own address.
+**Preview pull requests.** Connect GitHub in a few clicks: Hosty creates a private GitHub App for you, and you pick the repositories. GitLab connects with an access token. Every push then deploys, and every pull request gets its own address.
 
 **Run databases and services.** PostgreSQL, MySQL, MariaDB, Redis, Valkey and MongoDB, plus templates such as n8n, Ghost and Gitea. Services in a project share a private network and can refer to each other's variables.
 
 **Keep the data.** Scheduled backups to the server or any S3-compatible storage, and restoring with one click.
 
-**See what happens.** Live logs, CPU, memory and network for each service and server.
+**See what happens.** Live logs, CPU, memory and network for each service and server. Get a message by email, Slack, Discord, Telegram or webhook when a deployment or backup fails or a service goes down.
+
+**Run commands on a schedule** inside a service, and read the output of each run.
+
+**Work together.** Teams decide who sees which project and what they may do there. Accounts can be protected with two-factor sign-in.
 
 **Use more servers.** Add them with an SSH key. Nothing is installed on them besides Docker.
 

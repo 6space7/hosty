@@ -22,6 +22,7 @@ pub struct App {
     pub http: reqwest::Client,
     pub events: broadcast::Sender<Event>,
     pub job_wake: Notify,
+    pub notify_wake: Notify,
     /// Running deployments that can still be canceled
     pub cancels: Mutex<HashMap<String, CancellationToken>>,
     pub tunnels: Tunnels,
@@ -31,6 +32,10 @@ pub struct App {
     /// Password hashing needs 19 MB each; one at a time bounds memory on small servers
     pub hashing: Semaphore,
     pub login_failures: Mutex<HashMap<String, (u32, i64)>>,
+    /// GitHub Apps being created, by state
+    pub github_pending: Mutex<HashMap<String, crate::github_app::Pending>>,
+    /// Installation tokens and when to renew them, by connection
+    pub github_tokens: Mutex<HashMap<String, (String, i64)>>,
     pub shutdown: CancellationToken,
 }
 pub type Ctx = Arc<App>;
@@ -89,11 +94,14 @@ impl App {
                 .build()?,
             events: broadcast::channel(64).0,
             job_wake: Notify::new(),
+            notify_wake: Notify::new(),
             cancels: Mutex::default(),
             proxy_lock: tokio::sync::Mutex::new(()),
             health: Mutex::default(),
             hashing: Semaphore::new(1),
             login_failures: Mutex::default(),
+            github_pending: Mutex::default(),
+            github_tokens: Mutex::default(),
             shutdown: CancellationToken::new(),
             cfg,
         });
@@ -131,6 +139,9 @@ impl App {
         );
         if let Err(e) = result {
             tracing::warn!("could not record activity: {e:#}");
+        }
+        if let (Some(project), Some(service)) = (project_id, service_id) {
+            crate::notify::from_activity(self, action, message, project, service);
         }
         self.emit("activity", project_id, service_id, None);
     }

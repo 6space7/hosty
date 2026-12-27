@@ -12,6 +12,20 @@ Ports 80 and 443 must be free and reachable. Port 8787 serves the dashboard unti
 2. Under Settings, set a **dashboard domain**. The dashboard is then served over HTTPS, and you can close port 8787 in the firewall. Docker traffic from the proxy reaches it internally, so also allow port 8787 from Docker's networks if your firewall filters those.
 3. Set an **application domain** such as `apps.example.com` with a wildcard DNS record. Until then, applications get `*.sslip.io` addresses, which are HTTP only.
 4. Turn on backups for each database and add S3 storage so they survive the server.
+5. Under Settings, Notifications, choose where to hear about failed deployments, failed backups and services that go down.
+6. Under Settings, Account, turn on two-factor sign-in.
+
+## Connecting GitHub
+
+Under Settings, Git, choose **Connect GitHub**. GitHub asks you to name a new App, then to pick the repositories it may read. The App belongs to your account or organization, and its key is stored encrypted on your server and nowhere else.
+
+GitHub has to reach Hosty to report pushes, so set a dashboard domain first. When you change that domain, Hosty updates the App. Removing the connection in Hosty uninstalls the App. The App's registration stays on GitHub until you delete it there.
+
+For GitLab, or if you prefer a token to an App, connect with an access token on the same page.
+
+## Teams
+
+A project is visible to everyone until you choose teams for it in its settings. After that only those teams and the administrators see it, and each member has the role the team gives them there. This organizes work; see [Security](../SECURITY.md) for why it is not a barrier against members you do not trust.
 
 ## Settings
 
@@ -40,6 +54,6 @@ Copy `/var/lib/hosty` and `/etc/hosty.env` to the new server while Hosty is stop
 
 Add one under Servers. It needs Docker with SSH access for a user who may use it. Hosty reaches the Docker socket through SSH and installs nothing. Each server runs its own proxy, so point a domain at the server its application runs on. Services on different servers do not share a private network.
 
-## Forgotten password
+## Forgotten password or lost phone
 
-`sudo hosty reset-password you@example.com` on the server.
+A recovery code replaces the code from your phone once. Without one, an administrator can turn off two-factor sign-in for another account under Settings, Users. On the server, `sudo hosty reset-password you@example.com` sets a new password and turns it off.

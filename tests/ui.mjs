@@ -3,7 +3,7 @@
 import { readFileSync, rmSync, mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { chromium } from "playwright-core";
-import { Forge, Hosty, check, cleanup, dockerApp, equal, run, web, BIN } from "./e2e/lib.mjs";
+import { Forge, Hosty, check, cleanup, dockerApp, equal, run, totp, web, BIN } from "./e2e/lib.mjs";
 
 const axe = readFileSync(createRequire(import.meta.url).resolve("axe-core/axe.min.js"), "utf8");
 const h = new Hosty();
@@ -11,7 +11,11 @@ const f = new Forge();
 const problems = [];
 let browser;
 let page;
+// UI_ONLY=github runs the steps that match, after the two every other one builds on.
+const only = process.env.UI_ONLY && new RegExp(process.env.UI_ONLY, "i");
+let steps = 0;
 const step = async (name, fn) => {
+  if (steps++ > 1 && only && !only.test(name)) return;
   const t = Date.now();
   await fn();
   console.log(`  ok    ${name} (${((Date.now() - t) / 1000).toFixed(1)}s)`);
@@ -167,6 +171,112 @@ try {
     await audit("users");
   });
 
+  await step("connect GitHub through an app", async () => {
+    f.commit("ada/private", dockerApp("one"));
+    await page.goto(`${h.base}/settings/git`);
+    await heading("Connect GitHub in two clicks");
+    await audit("git, nothing connected");
+    // This page may only post to GitHub, so here the security policy has to stay in place.
+    const strict = await browser.newContext({ viewport: { width: 1280, height: 800 }, storageState: await context.storageState() });
+    const main = page;
+    page = await strict.newPage();
+    page.on("console", (m) => /Content Security Policy/.test(m.text()) && problems.push(`policy: ${m.text()}`));
+    await page.goto(`${h.base}/p/shop/new?type=git`);
+    await button("Organization or Enterprise").click();
+    await field("GitHub Enterprise address").fill(f.url);
+    await button("Connect GitHub").click();
+    await link("Create GitHub App").click();
+    await link("Install").click();
+    await page.getByText("GitHub connected", { exact: true }).waitFor();
+    await page.getByRole("button", { name: /ada\/private/ }).waitFor(); // back where it started, with repositories
+    equal(new URL(page.url()).pathname, "/p/shop/new", "returns to adding a service");
+    await strict.close();
+    page = main;
+    await page.goto(`${h.base}/settings/git`);
+    await page.getByText("GitHub · ada", { exact: true }).waitFor();
+    await audit("git, connected");
+  });
+
+  await step("set up two-factor sign-in", async () => {
+    await page.goto(`${h.base}/settings/account`);
+    await field("Your password").fill("correct horse battery");
+    await button("Set up").click();
+    await page.getByRole("img", { name: "QR code" }).waitFor();
+    await audit("scan the code");
+    const secret = (await page.getByText(/^([A-Z2-7]{4} ){7}[A-Z2-7]{4}$/).innerText()).replaceAll(" ", "");
+    await field("Code from the app").fill(totp(secret));
+    await button("Turn on").click();
+    await heading("Save your recovery codes");
+    const [code] = await page.getByRole("listitem").filter({ hasText: /^[a-z0-9]{5}-[a-z0-9]{5}$/ }).allInnerTexts();
+    await audit("recovery codes");
+    await button("I saved them").click();
+    await context.clearCookies();
+    await page.goto(`${h.base}/`);
+    await field("Email").fill("ada@example.com");
+    await field("Password").fill("correct horse battery");
+    await button("Sign in").click();
+    await field("Code").waitFor();
+    await audit("sign in with a code");
+    await field("Code").fill(code);
+    await button("Sign in").click();
+    await heading("Projects");
+    await page.goto(`${h.base}/settings/account`);
+    await field("Your password").fill("correct horse battery");
+    await button("Turn off").click();
+    await button("Set up").waitFor();
+  });
+
+  await step("add a notification channel", async () => {
+    await page.goto(`${h.base}/settings/notifications`);
+    for (const kind of ["Slack", "Discord", "Telegram", "Email"]) {
+      await field("Send to").selectOption(kind);
+      await audit(`notifications by ${kind}`);
+    }
+    await field("Send to").selectOption("Webhook");
+    await field("Address").fill(`${f.url}/nowhere`);
+    await button("Add channel").click();
+    await button("Send test").click();
+    await page.getByRole("status").filter({ hasText: "Answered 401" }).waitFor();
+    await page.getByText("Events", { exact: true }).click();
+    await page.getByRole("switch", { name: "A deployment succeeded" }).first().click();
+    await audit("a channel with an error");
+  });
+
+  await step("schedule a command", async () => {
+    await page.goto(`${h.base}/p/shop`);
+    await page.getByRole("main").getByRole("link", { name: "shop", exact: true }).click();
+    await page.getByLabel("Details").getByRole("link", { name: "shop", exact: true }).click();
+    await link("Tasks", page.getByLabel("Sections")).click();
+    await heading("Nothing is scheduled");
+    await audit("no tasks");
+    await button("Schedule a command").click();
+    await field("Command").fill("echo cleaned up");
+    await audit("schedule a command");
+    await button("Schedule").click();
+    await page.getByRole("dialog").waitFor({ state: "detached" });
+    await button("Run echo cleaned up now").click();
+    await page.getByRole("button", { name: /Succeeded/ }).click();
+    await page.getByLabel("Output").filter({ hasText: "cleaned up" }).waitFor();
+    await audit("output of a task");
+    await page.keyboard.press("Escape");
+  });
+
+  await step("make a team", async () => {
+    await page.goto(`${h.base}/settings/teams`);
+    await audit("no teams");
+    await field("Name").fill("Core");
+    await button("Create team").click();
+    await page.getByLabel("Add someone to Core").selectOption({ index: 1 });
+    await button("Add").click();
+    await page.getByRole("list", { name: "Members of Core" }).waitFor();
+    await page.getByLabel("Role of Vic in Core").selectOption("Viewer"); // matters in the last step
+    await audit("a team");
+    await page.goto(`${h.base}/p/shop/settings`);
+    await field("Visible to").selectOption("Core");
+    await button("Save").click();
+    await page.getByText("Project saved", { exact: true }).waitFor();
+  });
+
   await step("switch between the three themes", async () => {
     const service = await page.evaluate(() => fetch("/api/v1/projects").then((r) => r.json()).then((p) => p[0].services[0]));
     for (const [name, style] of [["Focus", "focus"], ["Ledger", "ledger"], ["Modern", "modern"]]) {
@@ -195,7 +305,7 @@ try {
   await step("check remaining pages, dark and on a phone", async () => {
     await page.evaluate(() => { localStorage.theme = "dark"; });
     await page.setViewportSize({ width: 390, height: 844 });
-    for (const path of ["/", "/p/shop", "/p/shop/new", "/p/shop/new?type=database", "/p/shop/new?type=compose", "/p/shop/new?type=upload", "/p/shop/new?type=image", "/p/shop/new?template=ghost", "/p/shop/deployments", "/p/shop/domains", "/p/shop/variables", "/p/shop/logs", "/p/shop/metrics", "/p/shop/settings", "/servers", "/activity", "/templates", "/settings", "/settings/appearance", "/settings/account", "/settings/git", "/settings/registries", "/settings/storage"]) {
+    for (const path of ["/", "/p/shop", "/p/shop/new", "/p/shop/new?type=database", "/p/shop/new?type=compose", "/p/shop/new?type=upload", "/p/shop/new?type=image", "/p/shop/new?template=ghost", "/p/shop/deployments", "/p/shop/domains", "/p/shop/variables", "/p/shop/logs", "/p/shop/metrics", "/p/shop/settings", "/servers", "/activity", "/templates", "/settings", "/settings/appearance", "/settings/account", "/settings/git", "/settings/registries", "/settings/storage", "/settings/notifications", "/settings/teams"]) {
       await page.goto(h.base + path);
       await page.getByRole("heading", { level: 1 }).waitFor();
       await page.waitForLoadState("networkidle", { timeout: 1500 }).catch(() => {}); // live updates keep a connection open

@@ -3,9 +3,13 @@
 mod account;
 mod data;
 mod deployments;
+mod github;
 mod infra;
+mod notifications;
 mod projects;
 mod services;
+mod tasks;
+mod teams;
 
 use crate::{app::Ctx, crypto, models::User, util};
 use axum::{
@@ -93,10 +97,14 @@ routes! {
     post "/login" Public account::login, "Start a browser session";
     post "/logout" Public account::logout, "End the browser session";
     post "/webhooks/{service_id}" Public deployments::webhook, "Receives GitHub and GitLab events";
+    post "/webhooks/github/{app_id}" Public deployments::app_webhook, "Receives events of a GitHub App";
     get "/openapi.json" Public openapi, "This API as an OpenAPI document";
 
     get "/me" Viewer account::me, "The current user";
     patch "/me" Viewer account::update_me, "Change name or password";
+    post "/me/two-factor" Viewer account::start_two_factor, "Get a secret for an authenticator app";
+    post "/me/two-factor/confirm" Viewer account::confirm_two_factor, "Turn two-factor sign-in on";
+    post "/me/two-factor/disable" Viewer account::disable_two_factor, "Turn two-factor sign-in off";
     get "/tokens" Viewer account::tokens, "List your API tokens";
     post "/tokens" Viewer account::create_token, "Create an API token";
     delete "/tokens/{id}" Viewer account::delete_token, "Revoke an API token";
@@ -104,6 +112,13 @@ routes! {
     post "/users" Admin account::create_user, "Add a user";
     patch "/users/{id}" Admin account::update_user, "Change a user's role or password";
     delete "/users/{id}" Admin account::delete_user, "Remove a user";
+
+    get "/teams" Admin teams::list, "List teams with their members";
+    post "/teams" Admin teams::create, "Create a team";
+    patch "/teams/{id}" Admin teams::rename, "Rename a team";
+    delete "/teams/{id}" Admin teams::remove, "Delete a team without projects";
+    put "/teams/{id}/members/{user_id}" Admin teams::set_member, "Add someone to a team or change their role in it";
+    delete "/teams/{id}/members/{user_id}" Admin teams::remove_member, "Remove someone from a team";
 
     get "/overview" Viewer projects::overview, "Dashboard summary";
     get "/events" Viewer projects::events, "Change notifications (SSE)";
@@ -163,12 +178,24 @@ routes! {
     get "/backups/{id}/download" Member data::download, "Download a locally stored backup";
     delete "/backups/{id}" Member data::delete_backup, "Delete a backup";
 
+    get "/services/{id}/tasks" Viewer tasks::list, "Scheduled commands";
+    post "/services/{id}/tasks" Member tasks::create, "Schedule a command";
+    patch "/tasks/{id}" Member tasks::update, "Change a scheduled command";
+    delete "/tasks/{id}" Member tasks::remove, "Delete a scheduled command";
+    post "/tasks/{id}/run" Member tasks::run, "Run a scheduled command now";
+    get "/tasks/{id}/runs" Viewer tasks::runs, "Recent runs with their output";
     get "/templates" Viewer services::templates, "One-click templates";
     get "/engines" Viewer services::engines, "Database engines";
     get "/git/connections" Viewer infra::connections, "Connected Git accounts";
     post "/git/connections" Admin infra::create_connection, "Connect GitHub or GitLab";
     delete "/git/connections/{id}" Admin infra::delete_connection, "Disconnect";
     get "/git/connections/{id}/repositories" Member infra::repositories, "Search repositories";
+    get "/git/github-apps" Admin github::list, "GitHub Apps of this instance";
+    post "/git/github-apps" Admin github::begin, "Start creating a GitHub App";
+    get "/git/github-apps/new/{state}" Admin github::form, "Page that hands the new app over to GitHub";
+    post "/git/github-apps/finish" Admin github::finish, "Complete an app with the code from GitHub";
+    post "/git/github-apps/sync" Admin github::sync, "Refresh the accounts that installed the apps";
+    delete "/git/github-apps/{id}" Admin github::remove, "Uninstall and forget a GitHub App";
     post "/git/detect" Member infra::detect, "Inspect a repository and suggest a configuration";
 
     get "/servers" Viewer infra::servers, "List servers";
@@ -179,6 +206,11 @@ routes! {
     post "/servers/{id}/provision" Admin infra::provision, "Check and prepare again";
     post "/servers/{id}/prune" Admin infra::prune, "Free the build cache";
     get "/ssh-key" Admin infra::ssh_key, "Public key to authorise on remote servers";
+    get "/notifications" Admin notifications::list, "Notification channels";
+    post "/notifications" Admin notifications::create, "Add a channel";
+    patch "/notifications/{id}" Admin notifications::update, "Pause a channel or change its events";
+    delete "/notifications/{id}" Admin notifications::remove, "Remove a channel";
+    post "/notifications/{id}/test" Admin notifications::test, "Send a test message";
     get "/registries" Admin infra::registries, "Private image registries";
     post "/registries" Admin infra::create_registry, "Add registry credentials";
     delete "/registries/{id}" Admin infra::delete_registry, "Remove registry credentials";
@@ -225,7 +257,38 @@ pub fn router(ctx: Ctx) -> Router {
         .nest("/api/v1", api)
         .route("/mcp", mcp)
         .fallback(crate::ui::serve)
+        .layer(middleware::from_fn(headers))
         .with_state(ctx)
+}
+
+/// What every answer carries, whoever produced it.
+async fn headers(req: Request<Body>, next: Next) -> Response {
+    let https = req
+        .headers()
+        .get("x-forwarded-proto")
+        .is_some_and(|p| p == "https");
+    let mut res = next.run(req).await;
+    let h = res.headers_mut();
+    let mut set = |k: header::HeaderName, v: &'static str| {
+        h.entry(k).or_insert(header::HeaderValue::from_static(v));
+    };
+    set(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
+    set(header::X_FRAME_OPTIONS, "DENY");
+    set(header::REFERRER_POLICY, "same-origin");
+    // Answers of the API hold secrets; pages and assets set their own policy.
+    set(header::CACHE_CONTROL, "no-store");
+    set(
+        header::HeaderName::from_static("permissions-policy"),
+        "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+    );
+    set(
+        header::HeaderName::from_static("cross-origin-opener-policy"),
+        "same-origin",
+    );
+    if https {
+        set(header::STRICT_TRANSPORT_SECURITY, "max-age=31536000");
+    }
+    res
 }
 
 pub fn cookie(headers: &HeaderMap) -> Option<&str> {
@@ -280,7 +343,7 @@ fn authenticate(ctx: &Ctx, headers: &HeaderMap, method: &Method) -> ApiResult<Op
 }
 
 /// Cookie-authenticated writes must come from the dashboard itself.
-fn same_origin(headers: &HeaderMap) -> bool {
+pub fn same_origin(headers: &HeaderMap) -> bool {
     let value = |k: &str| headers.get(k).and_then(|v| v.to_str().ok());
     if let Some(site) = value("sec-fetch-site") {
         return site == "same-origin" || site == "none";
@@ -299,13 +362,16 @@ async fn guard(
     if access == Access::Public {
         return next.run(req).await;
     }
-    let auth = match authenticate(&ctx, req.headers(), req.method()) {
+    let mut auth = match authenticate(&ctx, req.headers(), req.method()) {
         Ok(Some(auth)) => auth,
         Ok(None) => {
             return ApiError(StatusCode::UNAUTHORIZED, "Sign in to continue".into()).into_response()
         }
         Err(e) => return e.into_response(),
     };
+    if let Err(e) = teams::scope(&ctx, &mut auth, req.uri().path()) {
+        return e.into_response();
+    }
     // MCP requests are always POST; each tool call is checked again as the API request it maps to.
     let write = req.method() != Method::GET && req.uri().path() != "/mcp";
     if auth.level() < access || (write && auth.read_only) {
@@ -351,8 +417,40 @@ mod tests {
     }
 
     #[test]
+    fn routes_with_an_id_respect_teams() {
+        // Everything else with an id belongs to the instance or to the caller.
+        let shared = [
+            "/webhooks",
+            "/tokens",
+            "/users",
+            "/teams",
+            "/git",
+            "/servers",
+            "/registries",
+            "/backup-destinations",
+            "/notifications",
+        ];
+        for (method, path, ..) in ROUTES {
+            assert!(
+                !path.contains('{')
+                    || teams::covers(path)
+                    || shared.iter().any(|s| path.starts_with(s)),
+                "{method} {path}"
+            );
+        }
+    }
+
+    #[test]
     fn writes_need_more_than_viewer_access() {
-        let own = ["/me", "/tokens", "/tokens/{id}"]; // users manage these for themselves
+        // users manage these for themselves
+        let own = [
+            "/me",
+            "/me/two-factor",
+            "/me/two-factor/confirm",
+            "/me/two-factor/disable",
+            "/tokens",
+            "/tokens/{id}",
+        ];
         for (method, path, access, _) in ROUTES {
             assert!(
                 *method == "get"

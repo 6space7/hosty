@@ -1,6 +1,6 @@
 //! Deployments, their logs, previews and incoming webhooks.
 use super::*;
-use crate::{deploy, git, models::*, util};
+use crate::{deploy, git, github_app, models::*, util};
 use axum::extract::{Path, Query};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::Extension;
@@ -405,16 +405,66 @@ pub async fn webhook(
     let refused = || ApiError(StatusCode::UNAUTHORIZED, "Signature check failed".into());
     // The same answer for unknown services and bad signatures, so ids cannot be probed.
     let s = super::services::find(&ctx, &id).map_err(|_| refused())?;
+    let secret = ctx.vault.unseal(&s.webhook_secret_enc)?;
+    let hook = git::parse_hook(&delivery(&headers), &secret, &body).ok_or_else(refused)?;
+    Ok(Json(apply_hook(&ctx, &s, hook)?))
+}
+
+fn delivery(headers: &HeaderMap) -> git::HookHeaders<'_> {
     let h = |k: &str| headers.get(k).and_then(|v| v.to_str().ok());
-    let delivery = git::HookHeaders {
+    git::HookHeaders {
         github_event: h("x-github-event"),
         github_signature: h("x-hub-signature-256"),
         gitlab_event: h("x-gitlab-event"),
         gitlab_token: h("x-gitlab-token"),
+    }
+}
+
+/// Events of a GitHub App: one address for every repository it can see.
+pub async fn app_webhook(
+    State(ctx): State<Ctx>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    let refused = || ApiError(StatusCode::UNAUTHORIZED, "Signature check failed".into());
+    let app = github_app::find(&ctx, &id).map_err(|_| refused())?;
+    let delivery = delivery(&headers);
+    if delivery.github_event.is_none() {
+        return Err(refused());
+    }
+    let secret = ctx.vault.unseal(&app.webhook_secret_enc)?;
+    let hook = git::parse_hook(&delivery, &secret, &body).ok_or_else(refused)?;
+    if delivery
+        .github_event
+        .is_some_and(|e| e.starts_with("installation"))
+    {
+        github_app::sync(&ctx, &app).await?;
+        return ok();
+    }
+    let v: Value = serde_json::from_slice(&body).unwrap_or_default();
+    let (Some(installation), Some(repo)) = (
+        v["installation"]["id"].as_i64(),
+        v["repository"]["full_name"].as_str(),
+    ) else {
+        return Ok(Json(json!({ "ignored": "event not used" })));
     };
-    let hook = git::parse_hook(&delivery, &ctx.vault.unseal(&s.webhook_secret_enc)?, &body)
-        .ok_or_else(refused)?;
-    let ignored = |why: &str| Ok(Json(json!({ "ignored": why })));
+    let services: Vec<Service> = ctx.db.all(
+        "SELECT s.* FROM services s JOIN git_connections c ON c.id=json_extract(s.config,'$.source.connection_id')
+         WHERE c.app_id=?1 AND c.installation_id=?2 AND lower(json_extract(s.config,'$.source.repo'))=lower(?3) AND s.desired_state<>'deleting'",
+        rusqlite::params![app.id, installation, repo],
+    )?;
+    let mut results = Vec::new();
+    for s in &services {
+        // One service that cannot deploy must not keep the others from it.
+        let result = apply_hook(&ctx, s, hook.clone()).unwrap_or_else(|e| json!({ "error": e.1 }));
+        results.push(json!({ "service": s.id, "result": result }));
+    }
+    Ok(Json(json!({ "services": results })))
+}
+
+fn apply_hook(ctx: &Ctx, s: &Service, hook: git::Hook) -> ApiResult<Value> {
+    let ignored = |why: &str| Ok(json!({ "ignored": why }));
     let Source::Git {
         branch: production, ..
     } = &s.config.source
@@ -442,8 +492,8 @@ pub async fn webhook(
             {
                 return ignored("commit asks to skip");
             }
-            let d = deploy::request(&ctx, &s, from_commit("push", None, c))?;
-            Ok(Json(json!({ "deployment": d.id })))
+            let d = deploy::request(ctx, s, from_commit("push", None, c))?;
+            Ok(json!({ "deployment": d.id }))
         }
         git::Hook::PullRequest {
             number,
@@ -458,9 +508,9 @@ pub async fn webhook(
             )?;
             if !open {
                 if let Some(p) = existing {
-                    close_preview(&ctx, &p)?;
+                    close_preview(ctx, &p)?;
                 }
-                return Ok(Json(json!({ "closed": number })));
+                return Ok(json!({ "closed": number }));
             }
             if !s.config.previews || s.kind != "app" {
                 return ignored("previews are off");
@@ -478,7 +528,7 @@ pub async fn webhook(
                     p.id
                 }
                 None => {
-                    let server = ctx.server_of(&s)?;
+                    let server = ctx.server_of(s)?;
                     let pid = util::id("prv");
                     // The random part keeps preview addresses from being guessed and from colliding.
                     let (host, tls) = ctx.generated_host(
@@ -493,8 +543,8 @@ pub async fn webhook(
                     pid
                 }
             };
-            let d = deploy::request(&ctx, &s, from_commit("pull_request", Some(preview), commit))?;
-            Ok(Json(json!({ "deployment": d.id })))
+            let d = deploy::request(ctx, s, from_commit("pull_request", Some(preview), commit))?;
+            Ok(json!({ "deployment": d.id }))
         }
     }
 }

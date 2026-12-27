@@ -1,9 +1,10 @@
 import { QueryClient, useMutation, useQuery, type UseQueryOptions } from "@tanstack/react-query";
 import { useEffect } from "react";
+import { useLocation } from "react-router";
 import { toast } from "../ui/toast";
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string) {
+  constructor(public status: number, message: string, public body?: Record<string, unknown>) {
     super(message);
   }
 }
@@ -21,7 +22,7 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
   }
   const data = await res.json().catch(() => null);
   if (res.status === 401 && !/^\/(login|setup|me)$/.test(path)) queryClient.invalidateQueries({ queryKey: ["/me"] });
-  if (!res.ok) throw new ApiError(res.status, data?.error ?? `Request failed (${res.status})`);
+  if (!res.ok) throw new ApiError(res.status, data?.error ?? `Request failed (${res.status})`, data);
   return data as T;
 }
 
@@ -85,7 +86,8 @@ export function useLiveUpdates() {
 
 // --- types ---
 
-export interface User { id: string; email: string; name: string; role: "admin" | "member" | "viewer"; created_at: number }
+export interface User { id: string; email: string; name: string; role: "admin" | "member" | "viewer"; two_factor: boolean; created_at: number; teams?: { id: string; name: string; role: "member" | "viewer" }[] }
+export interface Team { id: string; name: string; projects: number; members: { user_id: string; name: string; email: string; role: "member" | "viewer" }[] }
 export interface Usage { ts: number; cpu: number; mem: number; mem_limit: number; rx: number; tx: number; disk: number; disk_total: number; cpu_sys: number; load1: number; load5: number; load15: number; io: number }
 export interface Server {
   id: string; name: string; is_local: boolean; host: string; ssh_port: number; ssh_user: string;
@@ -126,7 +128,7 @@ export interface Service {
   health: { state: string; running?: number; total?: number; restarts?: number };
   usage: Usage | null; webhook: boolean; project: { id: string; name: string; slug: string }; warning?: string | null; created_at: number;
 }
-export interface Project { id: string; name: string; slug: string; description: string; created_at: number; services: Service[]; deleting: boolean }
+export interface Project { id: string; name: string; slug: string; description: string; created_at: number; services: Service[]; deleting: boolean; team_id: string | null }
 export interface Activity { id: number; actor: string; action: string; message: string; project_id: string | null; project_name: string | null; service_id: string | null; created_at: number }
 export interface Variable { key: string; value: string | null; target: "all" | "production" | "preview"; updated_at: number }
 export interface Preview { id: string; number: number; title: string; branch: string; url: string | null; latest_deployment: Deployment | null }
@@ -136,7 +138,10 @@ export interface Backup {
 }
 export interface Engine { id: string; name: string; description: string; versions: string[]; url_key: string }
 export interface Template { id: string; name: string; description: string; category: string; website: string; variables: { key: string; description: string; default: string; generate: number | null }[] }
-export interface GitConnection { id: string; provider: "github" | "gitlab"; name: string; base_url: string; account: string }
+export interface GitConnection { id: string; provider: "github" | "gitlab"; name: string; base_url: string; account: string; app_id: string | null; manage_url: string | null }
+export interface Task { id: string; name: string; cron: string; command: string; container: string | null; timeout: number; enabled: number; next_run_at: number | null; last_run: TaskRun | null }
+export interface TaskRun { id: string; status: "running" | "ready" | "failed"; trigger: string; exit_code: number | null; error: string | null; output: string; created_at: number; finished_at: number | null }
+export interface GithubApp { id: string; name: string; owner: string; html_url: string; install_url: string; settings_url: string; webhooks: number }
 export interface Repo { name: string; url: string; branch: string; private: boolean; updated_at: string }
 export interface Detection {
   framework: string; label: string; builder: "railpack" | "dockerfile" | "compose" | "unknown"; port: number | null;
@@ -146,7 +151,23 @@ export interface Detection {
 export interface Destination { id: string; name: string; endpoint: string; bucket: string; region: string; prefix: string }
 
 export const useMe = () => useApi<User>("/me", { staleTime: 60_000, retry: false });
+/** What the user may do here. Inside a project of a team, their role in that team counts. */
 export function useCan() {
-  const role = useMe().data?.role;
+  const me = useMe().data;
+  const { project } = useCurrentProject();
+  const team = project?.team_id && me?.role !== "admin" ? me?.teams?.find((t) => t.id === project.team_id) : undefined;
+  const role = team?.role ?? me?.role;
   return { write: role === "admin" || role === "member", admin: role === "admin" };
+}
+
+/** The project the address is about, directly or through one of its services or deployments. */
+export function useCurrentProject() {
+  const { pathname } = useLocation();
+  const [, area, id] = pathname.split("/");
+  const projects = useApi<Project[]>("/projects");
+  const deployment = useApi<{ project_id: string; service_id: string }>(area === "d" ? `/deployments/${id}` : null);
+  const project = projects.data?.find((p) =>
+    area === "p" ? p.id === id || p.slug === id : area === "s" ? p.services.some((s) => s.id === id) : area === "d" ? p.id === deployment.data?.project_id : false);
+  const serviceId = area === "s" ? id : area === "d" ? deployment.data?.service_id : undefined;
+  return { project, projects: projects.data ?? [], service: project?.services.find((s) => s.id === serviceId) };
 }

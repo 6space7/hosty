@@ -165,13 +165,37 @@ impl Cron {
 
     pub fn matches(&self, ms: i64) -> bool {
         let c = civil(ms);
-        let on = |i: usize, v: u32| self.fields[i] & (1 << v) != 0;
+        self.on(0, c.minute) && self.on(1, c.hour) && self.on_day(&c)
+    }
+
+    fn on(&self, field: usize, value: u32) -> bool {
+        self.fields[field] & (1 << value) != 0
+    }
+
+    fn on_day(&self, c: &Civil) -> bool {
         // Standard cron: when both day fields are restricted, either may match.
         let day = match (self.day_restricted, self.weekday_restricted) {
-            (true, true) => on(2, c.day) || on(4, c.weekday),
-            _ => on(2, c.day) && on(4, c.weekday),
+            (true, true) => self.on(2, c.day) || self.on(4, c.weekday),
+            _ => self.on(2, c.day) && self.on(4, c.weekday),
         };
-        on(0, c.minute) && on(1, c.hour) && on(3, c.month) && day
+        self.on(3, c.month) && day
+    }
+
+    /// The next time the schedule fires, within a bit more than a year.
+    pub fn next(&self, from: i64) -> Option<i64> {
+        const DAY: i64 = 1440;
+        let mut minute = from.div_euclid(60_000) + 1;
+        let end = minute + 400 * DAY;
+        while minute < end {
+            if !self.on_day(&civil(minute * 60_000)) {
+                minute = (minute.div_euclid(DAY) + 1) * DAY;
+            } else if self.matches(minute * 60_000) {
+                return Some(minute * 60_000);
+            } else {
+                minute += 1;
+            }
+        }
+        None
     }
 
     /// Did the schedule fire in `(from, to]`? Looks back at most one day, so a long outage
@@ -213,6 +237,13 @@ mod tests {
         assert!(!Cron::parse("0 3 * * *")
             .unwrap()
             .due_between(feb29 - 3_600_000, feb29));
+        assert_eq!(
+            Cron::parse("30 12 * * *").unwrap().next(feb29),
+            Some(feb29 + 30 * 60_000)
+        );
+        let march = Cron::parse("0 0 1 3 *").unwrap().next(feb29);
+        assert_eq!(march, Some(feb29 + 12 * 3_600_000));
+        assert_eq!(Cron::parse("0 0 31 2 *").unwrap().next(feb29), None);
         for bad in [
             "* * * *",
             "60 * * * *",

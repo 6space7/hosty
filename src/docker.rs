@@ -69,6 +69,9 @@ fn filters(labels: &[String]) -> String {
     encode(&json!({ "label": labels }).to_string())
 }
 
+/// Where networks go once Docker's default pools, which allow roughly thirty, are used up.
+const OWN_SUBNETS: &str = "10.213.";
+
 impl Docker {
     pub fn new(socket: impl Into<PathBuf>) -> Self {
         Self {
@@ -533,12 +536,33 @@ impl Docker {
         // Docker's default pools allow roughly thirty networks. Fall back to small explicit subnets.
         for n in 0..=255u8 {
             let mut spec = spec.clone();
-            spec["IPAM"] = json!({ "Config": [{ "Subnet": format!("10.213.{n}.0/24") }] });
+            spec["IPAM"] = json!({ "Config": [{ "Subnet": format!("{OWN_SUBNETS}{n}.0/24") }] });
             if self.post("/networks/create", spec).await.is_ok() {
                 return Ok(());
             }
         }
         bail!("no free subnet is left for a private network on this server")
+    }
+
+    /// The subnet Compose must ask for when it creates this network, if Docker's pools are used up.
+    /// Stays the same for a network that exists, because a changed one would be made anew.
+    pub async fn subnet_for(&self, name: &str) -> Result<Option<String>> {
+        let own = |n: &Value| {
+            n["IPAM"]["Config"][0]["Subnet"]
+                .as_str()
+                .filter(|s| s.starts_with(OWN_SUBNETS))
+                .map(String::from)
+        };
+        match self.get(&format!("/networks/{}", encode(name))).await {
+            Ok(n) => return Ok(own(&n)),
+            Err(e) if is_status(&e, 404) => {}
+            Err(e) => return Err(e),
+        }
+        let probe = format!("{name}-probe");
+        self.ensure_network(&probe, json!({})).await?;
+        let n = self.get(&format!("/networks/{}", encode(&probe))).await;
+        self.remove_network(&probe).await?;
+        Ok(own(&n?))
     }
 
     pub async fn connect(&self, network: &str, container: &str) -> Result<()> {
