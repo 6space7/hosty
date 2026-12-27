@@ -3,6 +3,7 @@ import { useState, type ReactNode } from "react";
 import { useApi, type Deployment, type Usage } from "../lib/api";
 import { bytes, cx } from "../lib/format";
 import { Empty, Segments, Skeleton } from "../ui";
+import { Tween } from "../ui/motion";
 import { AreaChart, LineChart, Spark, type Marker } from "../ui/chart";
 
 const ranges = { "1h": "1h", "6h": "6h", "24h": "24h", "7d": "7d" };
@@ -61,10 +62,10 @@ export function Glance({ subject, releases, framed, named, extra }: { subject: s
   return (
     <section aria-label="Usage" className={cx("mb-6", framed && "pane overflow-hidden")}>
       <div className={cx("flex flex-wrap items-end gap-x-6 gap-y-3 sm:gap-x-10", framed && "px-5.5 pt-5")}>
-        <div role="group" aria-label="Measure" className="flex gap-x-6 sm:gap-x-10">
+        <div role="group" aria-label="Measure" className="relative isolate flex gap-x-6 sm:gap-x-10">
           {measures.map(([k, x]) => (
-            <button key={k} aria-pressed={k === shown} onClick={() => show(k)} className={cx("text-left transition-colors", k === shown ? "text-ink" : "text-muted hover:text-ink")}>
-              <span className="block text-sm text-muted">{x.label}</span><span className="tnum block text-lg font-semibold tracking-[-0.03em] whitespace-nowrap sm:text-[1.5625rem] sm:leading-[1.3]">{last ? x.format(x.pick(last)) : "–"}</span>
+            <button key={k} aria-pressed={k === shown} onClick={() => show(k)} className={cx("press text-left", k === shown ? "text-ink" : "text-muted hover:text-ink")}>
+              <span className="block text-sm text-muted">{x.label}</span><span className="tnum block text-lg font-semibold tracking-[-0.03em] whitespace-nowrap sm:text-[1.5625rem] sm:leading-[1.3]">{last ? <Tween value={x.pick(last)} format={x.format} /> : "–"}</span>
             </button>
           ))}
         </div>
@@ -85,7 +86,7 @@ export function Trio({ subject }: { subject: string }) {
     <section aria-label="Usage, last hour" className="mb-8 grid gap-x-8 gap-y-5 sm:grid-cols-3">
       {measures.map(([k, m]) => (
         <div key={k}>
-          <div className="mb-3 flex justify-between"><span className="text-muted">{m.label}</span><span className="tnum font-medium">{m.format(m.pick(p.at(-1)!))}</span></div>
+          <div className="mb-3 flex justify-between"><span className="text-muted">{m.label}</span><span className="tnum font-medium"><Tween value={m.pick(p.at(-1)!)} format={m.format} /></span></div>
           <AreaChart quiet title={m.label} times={p.map((u) => u.ts)} values={p.map(m.pick)} format={m.format} floor={m.floor} height={58} />
         </div>
       ))}

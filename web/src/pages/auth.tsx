@@ -6,7 +6,7 @@ import { Button, Field, Input, Notice } from "../ui";
 function Frame({ title, text, children }: { title: string; text: string; children: ReactNode }) {
   return (
     <main className="backdrop grid min-h-dvh place-items-center px-4 py-10">
-      <div className="pane w-full max-w-md p-7 sm:p-10">
+      <div className="enter pane w-full max-w-md p-7 sm:p-10">
         <img src="/favicon.svg" alt="" className="mb-7 size-11" />
         <h1 className="text-2xl font-semibold tracking-[-0.03em]">{title}</h1>
         <p className="mt-1 mb-7 text-muted">{text}</p>

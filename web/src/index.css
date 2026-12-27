@@ -105,15 +105,88 @@
 @utility gutter { padding-inline: var(--gutter); }
 @utility bleed { margin-inline: calc(-1 * var(--gutter)); }
 @utility title { font-size: var(--title); letter-spacing: var(--title-track); line-height: 1.12; font-weight: 620; }
-@keyframes pulse-dot { 50% { opacity: 0.35; } }
-@utility animate-dot { animation: pulse-dot 1.4s ease-in-out infinite; }
-@keyframes appear { from { opacity: 0; transform: translateY(4px); } }
-@utility animate-appear { animation: appear 140ms ease-out; }
-@keyframes slide { from { opacity: 0; transform: translateX(10px); } }
-@utility animate-slide { animation: slide 160ms ease-out; }
+
+/*
+ * Motion. Entrances only animate opacity, transform and (briefly) blur, so they stay on the compositor,
+ * and nothing keeps moving on an idle page. The themes share the keyframes but not the character:
+ * Modern springs up, Focus sharpens out of a blur, Ledger slides in along its rules.
+ */
+:root {
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --spring: linear(0, 0.013 1.8%, 0.051 3.7%, 0.198 7.9%, 0.62 17.8%, 0.795 22.8%, 0.92 28%, 1.002 33.6%, 1.028 37.5%, 1.038 42%, 1.031 48.6%, 1.007 62%, 0.999 72%, 1);
+  --in-x: 0px; --in-y: 14px; --in-scale: 0.985; --in-blur: 0px; --in-time: 620ms; --in-ease: var(--spring); --step: 45ms;
+}
+[data-style="focus"] { --in-y: 20px; --in-scale: 1; --in-blur: 10px; --in-time: 760ms; --in-ease: var(--ease); --step: 60ms; }
+[data-style="ledger"] { --in-x: -26px; --in-y: 0px; --in-scale: 1; --in-time: 560ms; --in-ease: var(--ease); --step: 38ms; }
+
+@keyframes enter { from { opacity: 0; transform: translate(var(--in-x), var(--in-y)) scale(var(--in-scale)); filter: blur(var(--in-blur)); } }
+@keyframes enter-row { from { opacity: 0; transform: translate(calc(var(--in-x) * 0.6), calc(var(--in-y) * 0.7)); } }
+@keyframes enter-side { from { opacity: 0; transform: translateX(28px); filter: blur(var(--in-blur)); } }
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes fade-out { to { opacity: 0; } }
+@keyframes pop-in { from { opacity: 0; transform: translateY(var(--pop-y, 10px)) scale(0.94); } }
+@keyframes pop-out { to { opacity: 0; transform: translateY(var(--pop-y, 6px)) scale(0.97); } }
+@keyframes drawer-in { from { transform: translateX(-100%); } }
+@keyframes drawer-out { to { transform: translateX(-100%); } }
+@keyframes toast-in { from { opacity: 0; transform: translateX(40px) scale(0.95); } }
+@keyframes toast-out { to { opacity: 0; transform: translateX(40px) scale(0.95); } }
+@keyframes draw { from { clip-path: inset(-12px 100% -12px -12px); } to { clip-path: inset(-12px -12px -12px -12px); } }
+@keyframes grow { from { transform: scaleX(0); } }
+@keyframes tick { from { opacity: 0; transform: scale(0.4) rotate(-20deg); } }
+@keyframes ripple { from { opacity: 0.6; transform: scale(1); } to { opacity: 0; transform: scale(3.4); } }
+@keyframes shimmer { to { transform: translateX(100%); } }
+@keyframes uncover { from { clip-path: circle(0 at var(--from-x) var(--from-y)); } to { clip-path: circle(var(--reach) at var(--from-x) var(--from-y)); } }
+
+/* The parts of a page arrive one after another, and so do the rows of a list. Later ones share the last delay. */
+@utility enter {
+  & > * { animation: enter var(--in-time) var(--in-ease) backwards; animation-delay: calc(var(--step) * var(--nth, 5)); }
+  & > :nth-child(1) { --nth: 0; } & > :nth-child(2) { --nth: 1; } & > :nth-child(3) { --nth: 2; } & > :nth-child(4) { --nth: 3; } & > :nth-child(5) { --nth: 4; }
+  /* Tabs stay where they are while the page below them changes. */
+  & > nav { animation: none; }
+}
+@utility enter-side {
+  & > * { animation: enter-side var(--in-time) var(--ease) backwards; animation-delay: calc(var(--step) * var(--nth, 4)); }
+  & > :nth-child(1) { --nth: 0; } & > :nth-child(2) { --nth: 1; } & > :nth-child(3) { --nth: 2; } & > :nth-child(4) { --nth: 3; }
+}
+:is(main, aside) ul > li:not(li li) { animation: enter-row var(--in-time) var(--in-ease) backwards; animation-delay: calc(60ms + var(--step) * var(--row, 9)); }
+li:nth-child(1) { --row: 0; } li:nth-child(2) { --row: 1; } li:nth-child(3) { --row: 2; } li:nth-child(4) { --row: 3; } li:nth-child(5) { --row: 4; }
+li:nth-child(6) { --row: 5; } li:nth-child(7) { --row: 6; } li:nth-child(8) { --row: 7; } li:nth-child(9) { --row: 8; }
+
+@utility animate-sheet { animation: enter-side 420ms var(--ease) backwards; }
+@utility animate-veil { animation: fade-in 260ms ease-out; &[data-state="closed"] { animation: fade-out 180ms ease-in forwards; } }
+@utility animate-pop { animation: pop-in 420ms var(--spring); &[data-state="closed"] { animation: pop-out 150ms ease-in forwards; } }
+@utility animate-menu { --pop-y: -6px; transform-origin: var(--radix-dropdown-menu-content-transform-origin); animation: pop-in 320ms var(--spring); &[data-state="closed"] { animation: pop-out 120ms ease-in forwards; } }
+@utility animate-drawer { animation: drawer-in 420ms var(--ease); &[data-state="closed"] { animation: drawer-out 220ms ease-in forwards; } }
+@utility animate-toast { animation: toast-in 480ms var(--spring); &[data-leaving] { animation: toast-out 200ms ease-in forwards; } }
+@utility animate-draw { animation: draw 1100ms cubic-bezier(0.4, 0, 0.1, 1) backwards; }
+@utility animate-grow { transform-origin: left; animation: grow 900ms var(--ease) backwards; }
+@utility animate-tick { animation: tick 380ms var(--spring); }
+@utility animate-fade { animation: fade-in 320ms ease-out backwards; }
+/* Only for work in progress, so an idle page is still. */
+@utility animate-ripple { position: relative; &::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: inherit; animation: ripple 1.6s ease-out infinite; } }
+/* Appears late, so a page that loads quickly never flashes its placeholder. */
+@utility shimmer {
+  position: relative; overflow: hidden; animation: fade-in 300ms ease-out 120ms backwards;
+  &::after { content: ""; position: absolute; inset: 0; transform: translateX(-100%); background: linear-gradient(90deg, transparent, var(--sunken), transparent); animation: shimmer 1.5s ease-in-out infinite; }
+}
+@utility glide { transition: transform 460ms var(--spring), width 320ms var(--ease), height 320ms var(--ease), opacity 200ms; }
+/* Gives under the pointer. */
+@utility press { transition: background-color 180ms, color 180ms, border-color 180ms, opacity 180ms, transform 420ms var(--spring); &:active:not(:disabled) { transform: scale(0.95); transition-duration: 180ms, 180ms, 180ms, 180ms, 80ms; } }
+/* `translate` and not `transform`, which the entrance of the same element uses. */
+@utility float { transition: background-color 220ms, translate 420ms var(--spring), box-shadow 320ms; @media (hover: hover) { &:hover { translate: 0 -4px; box-shadow: inset 0 1px 0 var(--hi), 0 16px 32px -18px rgb(0 0 0 / 0.5); } } }
+
+details { interpolate-size: allow-keywords; }
+details::details-content { block-size: 0; overflow: clip; opacity: 0; transition: block-size 380ms var(--ease), opacity 260ms, content-visibility 380ms allow-discrete; }
+details[open]::details-content { block-size: auto; opacity: 1; overflow: visible; }
+
+::view-transition-old(root) { animation: none; }
+::view-transition-new(root) { animation: uncover 720ms cubic-bezier(0.5, 0, 0.1, 1); mix-blend-mode: normal; }
+
 @media (prefers-reduced-motion: reduce) {
-  *, ::before, ::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  *, ::before, ::after { animation-duration: 0.01ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }
 /* Ledger rules its lists instead of putting them in panes. */
 [data-style="ledger"] .list { background: none; box-shadow: none; border-radius: 0; border-block: 1px solid var(--line); }
 [data-style="ledger"] .list > li { padding-inline: 0; }
+/* Tight letter spacing would otherwise cut into the last letter. */
+.truncate { padding-inline-end: 0.08em; }

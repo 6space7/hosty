@@ -19,7 +19,7 @@ const Sha = ({ d }: { d: Deployment }) => (d.commit_sha ? <span className="data"
 export function DeploymentList({ items, showService, plain }: { items: Deployment[] | undefined; showService?: boolean; plain?: boolean }) {
   if (items?.length === 0) return <Empty icon={Rocket} title="No deployments yet">Every release appears here with its log.</Empty>;
   const rows = items?.map((d) => (
-    <li key={d.id} className={cx("relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-5 gap-y-1 py-2.5 hover:bg-hover sm:grid-cols-[minmax(0,1fr)_6.5rem_4.5rem_6rem]", plain ? "rounded-lg px-1.5" : "px-4.5")}>
+    <li key={d.id} className={cx("relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-5 gap-y-1 py-2.5 transition-colors duration-200 hover:bg-hover sm:grid-cols-[minmax(0,1fr)_6.5rem_4.5rem_6rem]", plain ? "rounded-lg px-1.5" : "px-4.5")}>
       <div className="min-w-0">
         <Link to={`/d/${d.id}`} className="block truncate after:absolute after:inset-0">{d.commit_message || triggerLabel[d.trigger] || d.trigger}</Link>
         <div className="flex min-w-0 items-center gap-x-3 text-sm text-muted">

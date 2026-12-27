@@ -20,7 +20,7 @@ export function SettingsPage() {
   return (
     <Page title="Settings">
       <Tabs items={tabs.map(([id, label], i) => ({ to: i === 0 ? "/settings" : `/settings/${id}`, label, end: true }))} />
-      <div className="max-w-3xl"><View /></div>
+      <div key={tab} className="enter max-w-3xl"><View /></div>
     </Page>
   );
 }
@@ -34,10 +34,10 @@ function Appearance() {
       <Section title="Theme" description="Each has its own layout as well as its own colours. Kept in this browser, so it does not change what others see.">
         <div role="radiogroup" aria-label="Theme" className="grid gap-4 sm:grid-cols-3">
           {STYLES.map(([id, name, text]) => (
-            <label key={id} className={cx("pane relative flex cursor-pointer flex-col p-2.5 transition-colors has-focus-visible:outline-2 has-focus-visible:outline-accent", id === style ? "bg-sunken" : "hover:bg-hover")}>
+            <label key={id} className={cx("pane relative flex cursor-pointer flex-col p-2.5 float has-focus-visible:outline-2 has-focus-visible:outline-accent", id === style ? "bg-sunken" : "hover:bg-hover")}>
               <input type="radio" name="style" checked={id === style} onChange={() => setLook({ style: id })} className="sr-only" />
               <Preview style={id} dark={dark} />
-              <span className="flex items-center justify-between px-2 pt-3 font-semibold">{name}{id === style && <Check aria-hidden size={16} />}</span>
+              <span className="flex items-center justify-between px-2 pt-3 font-semibold">{name}{id === style && <Check aria-hidden size={16} className="animate-tick" />}</span>
               <span className="px-2 pt-0.5 pb-2 text-sm text-muted">{text}</span>
             </label>
           ))}

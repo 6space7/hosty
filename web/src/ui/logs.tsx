@@ -88,7 +88,7 @@ export function LogView({ lines, empty, toolbar, className, floor }: { lines: Li
       <div ref={box} onScroll={onScroll} tabIndex={0} role="log" aria-label="Log output" className={cx("overflow-auto py-3 font-mono text-xs leading-[1.9] focus-visible:-outline-offset-2", className ?? "h-[calc(100dvh-20rem)] min-h-80")}>
         {shown.length === 0 && <p className="gutter py-3 font-sans text-base text-muted">{query ? "No line contains this text." : empty}</p>}
         {shown.map((l) => (
-          <div key={l.key} className={cx("flex gap-5 py-px hover:bg-hover", floor ? "gutter" : "px-5", l.tone === "step" && "mt-3 font-semibold text-ink first:mt-0", l.tone === "error" && "bg-bad-soft text-bad")}>
+          <div key={l.key} className={cx("flex gap-5 py-px nth-last-[-n+3]:animate-fade hover:bg-hover", floor ? "gutter" : "px-5", l.tone === "step" && "mt-3 font-semibold text-ink first:mt-0", l.tone === "error" && "bg-bad-soft text-bad")}>
             <span className="shrink-0 text-faint select-none max-sm:hidden">{l.ts}</span>
             {l.tag && <span className="w-24 shrink-0 truncate text-faint select-none" title={l.tag}>{l.tag}</span>}
             <span className="min-w-0 break-words whitespace-pre-wrap">{l.text || " "}</span>
@@ -96,7 +96,7 @@ export function LogView({ lines, empty, toolbar, className, floor }: { lines: Li
         ))}
       </div>
       {!follow && (
-        <button onClick={() => setFollow(true)} className="absolute right-4 bottom-4 flex items-center gap-1.5 lift rounded-full px-3 py-1 text-sm"><ArrowDown size={13} />Latest</button>
+        <button onClick={() => setFollow(true)} className="animate-pop press absolute right-4 bottom-4 flex items-center gap-1.5 lift rounded-full px-3 py-1 text-sm"><ArrowDown size={13} />Latest</button>
       )}
     </div>
   );

@@ -1,5 +1,7 @@
 // How the dashboard looks in this browser: one of three styles, each dark and light.
 import { useSyncExternalStore } from "react";
+import { flushSync } from "react-dom";
+import { reveal } from "../ui/motion";
 
 export type Style = "modern" | "focus" | "ledger";
 export type Mode = "dark" | "light" | "system";
@@ -18,7 +20,7 @@ const listeners = new Set<() => void>();
 export function setLook(next: { style?: Style; mode?: Mode }) {
   if (next.style) localStorage.setItem("style", next.style);
   if (next.mode) localStorage.setItem("theme", next.mode);
-  apply({ ...look, ...next });
+  reveal(() => flushSync(() => apply({ ...look, ...next })));
 }
 function apply(next: typeof look) {
   look = next;

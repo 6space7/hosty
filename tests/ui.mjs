@@ -30,7 +30,11 @@ async function audit(where) {
     root.style.setProperty("--backdrop", worst[root.dataset.style][root.classList.contains("dark") ? "dark" : "light"]);
   }, WORST);
   // Text that is still fading in has too little contrast for a moment.
-  await page.evaluate(() => Promise.allSettled(document.getAnimations().filter((a) => a.effect.getComputedTiming().endTime !== Infinity).map((a) => a.finished)));
+  await page.evaluate(async () => {
+    const moving = () => document.getAnimations().filter((a) => a.playState !== "finished" && a.effect.getComputedTiming().endTime !== Infinity);
+    await document.activeViewTransition?.finished;
+    for (let i = 0; i < 20 && moving().length; i++) await Promise.allSettled(moving().map((a) => a.finished));
+  });
   await page.evaluate((source) => window.axe ?? (0, eval)(source), axe);
   const found = await page.evaluate(() => window.axe.run(document, { runOnly: ["wcag2a", "wcag2aa", "wcag21aa"] }));
   for (const v of found.violations) problems.push(`${where}: ${v.id}: ${v.nodes.slice(0, 3).map((n) => n.target.join(" ") + " " + (n.any[0]?.message ?? "")).join(" | ")}`);
@@ -142,6 +146,7 @@ try {
     await page.keyboard.type("shop logs");
     await page.keyboard.press("Enter");
     await page.waitForURL(/\/s\/.*\/logs$/);
+    await page.getByRole("dialog").waitFor({ state: "detached" }); // it holds the focus until it has faded out
     await page.keyboard.press("Tab");
     equal(await page.evaluate(() => document.activeElement?.textContent), "Skip to content", "first tab stop");
   });

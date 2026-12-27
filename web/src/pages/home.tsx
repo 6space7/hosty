@@ -27,7 +27,7 @@ function ProjectItem({ p, row }: { p: Project; row?: boolean }) {
     </li>
   );
   return (
-    <li className={cx("pane relative flex flex-col gap-6 p-5.5 transition-colors hover:bg-sunken", p.deleting && "opacity-50")}>
+    <li className={cx("pane relative flex flex-col gap-6 p-5.5 float hover:bg-sunken", p.deleting && "opacity-50")}>
       <div className="min-w-0">{name}{address}</div>
       <div className="flex min-h-5.5 items-center">{logos}</div>
       <div className="flex justify-between gap-4 text-sm text-muted"><span className="truncate">{state}{live.length > 0 && !troubled && <>, {bytes(live.reduce((n, s) => n + s.usage!.mem, 0), 0)}</>}</span><span className="shrink-0">{when}</span></div>

@@ -22,7 +22,7 @@ export function Servers() {
     <Page title="Servers" description="Other servers need only Docker and SSH; nothing is installed on them." actions={can.admin && <Button variant="primary" icon={Plus} onClick={() => setAdding(true)}>Add server</Button>}>
       <ul className="grid gap-4 md:grid-cols-2">
         {data.map((s) => (
-          <li key={s.id} className={cx(cardClass, "relative p-5 transition-colors hover:bg-sunken")}>
+          <li key={s.id} className={cx(cardClass, "relative p-5 float hover:bg-sunken")}>
             <div className="mb-5 flex items-center gap-3.5">
               <ServerIcon aria-hidden size={22} strokeWidth={1.5} className="shrink-0" />
               <div className="min-w-0 flex-1"><Link to={`/servers/${s.id}`} className="block truncate font-semibold after:absolute after:inset-0">{s.name}</Link><p className="truncate text-sm text-muted">{s.is_local ? "Runs Hosty" : s.host} · {plural(s.service_count, "service")}</p></div>

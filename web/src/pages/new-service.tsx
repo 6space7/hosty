@@ -63,7 +63,7 @@ export function NewService() {
         <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {KINDS.map(([k, Icon, label, text]) => (
             <li key={k}>
-              <Link to={`?type=${k}`} className="flex h-full items-start gap-4 pane p-5 transition-colors hover:bg-sunken">
+              <Link to={`?type=${k}`} className="flex h-full items-start gap-4 pane p-5 float hover:bg-sunken">
                 <Icon aria-hidden size={22} strokeWidth={1.5} className="mt-0.5 shrink-0" />
                 <span><span className="block font-semibold">{label}</span><span className="text-muted">{text}</span></span>
               </Link>

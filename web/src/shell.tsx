@@ -8,6 +8,7 @@ import { setLook, STYLES, useLook } from "./lib/look";
 import { CpuSpark } from "./pages/metrics";
 import { IconButton, InspectorSlot, Menu, MenuItem, MenuSeparator, serviceState, stateLabel } from "./ui";
 import { ServiceIcon } from "./ui/brand";
+import { Glide } from "./ui/motion";
 
 const kindIcon: Record<Service["kind"], LucideIcon> = { app: Rocket, database: Database, compose: Layers };
 
@@ -38,7 +39,7 @@ interface NavProps { project?: Project; projects: Project[]; service?: Service; 
 
 function Item({ to, icon: Icon, children, end, active }: { to: string; icon?: LucideIcon; children: ReactNode; end?: boolean; active?: boolean }) {
   return (
-    <NavLink to={to} end={end} className={({ isActive }) => cx("flex h-9 shrink-0 items-center gap-2.5 rounded-lg px-3 transition-colors focus-visible:-outline-offset-2", (active ?? isActive) ? "bg-sunken font-medium text-ink" : "text-muted hover:bg-hover hover:text-ink")}>
+    <NavLink to={to} end={end} className={({ isActive }) => cx("flex h-9 shrink-0 items-center gap-2.5 rounded-lg px-3 transition-colors duration-200 focus-visible:-outline-offset-2", (active ?? isActive) ? "is-on font-medium text-ink" : "text-muted hover:bg-hover hover:text-ink")}>
       {Icon && <Icon size={17} className="shrink-0" strokeWidth={1.6} />}{children}
     </NavLink>
   );
@@ -68,9 +69,10 @@ function Sidebar({ project, projects, service, search, services }: NavProps & { 
         <IconButton label="Search" icon={Search} title={`Search (${shortcut})`} onClick={search} />
       </div>
       <ProjectMenu projects={projects} trigger={
-        <button className="mb-3 flex h-10 w-full shrink-0 items-center gap-2 rounded-lg bg-sunken px-3 text-left hover:bg-line-strong"><span className="min-w-0 flex-1 truncate font-medium">{project?.name ?? "All projects"}</span><ChevronsUpDown size={14} className="text-muted" /></button>
+        <button className="mb-3 flex h-10 w-full shrink-0 items-center gap-2 rounded-lg bg-sunken px-3 text-left press hover:bg-line-strong"><span className="min-w-0 flex-1 truncate font-medium">{project?.name ?? "All projects"}</span><ChevronsUpDown size={14} className="text-muted" /></button>
       } />
-      <div className="-mx-1 flex min-h-0 flex-1 flex-col overflow-y-auto px-1">
+      <div className="relative isolate -mx-1 flex min-h-0 flex-1 flex-col overflow-y-auto px-1">
+        <Glide name="sidebar" className="rounded-lg bg-sunken" />
         {!project ? <>
           <nav aria-label="Projects" className="flex flex-col gap-0.5"><Item to="/" end icon={LayoutGrid}>Projects</Item>
             {projects.length > 0 && <Heading>Open a project</Heading>}
@@ -117,7 +119,7 @@ function ServiceNav({ project, service }: { project: Project; service?: Service 
               const on = s.id === service?.id;
               const trouble = /crashed|failed|degraded/.test(state);
               return (
-                <Link key={s.id} to={`/s/${s.id}`} aria-label={s.name} aria-current={on ? "page" : undefined} className={cx("flex h-13 shrink-0 items-center gap-3 rounded-lg px-3 focus-visible:-outline-offset-2", on ? "bg-sunken font-medium" : "hover:bg-hover")}>
+                <Link key={s.id} to={`/s/${s.id}`} aria-label={s.name} aria-current={on ? "page" : undefined} className={cx("flex h-13 shrink-0 items-center gap-3 rounded-lg px-3 transition-colors duration-200 focus-visible:-outline-offset-2", on ? "is-on font-medium" : "hover:bg-hover")}>
                   <ServiceIcon s={s} size={20} />
                   <span className="min-w-0 flex-1 leading-[1.32]"><span className="block truncate">{s.name}</span><span className={cx("block truncate text-xs font-normal", trouble ? "text-warn" : "text-muted")}>{state === "running" && s.usage ? bytes(s.usage.mem) : stateLabel(state)}</span></span>
                   {s.usage && s.health.state !== "stopped" && <CpuSpark subject={s.id} className={cx("h-4.5 w-11", trouble ? "text-warn" : "text-muted")} />}
@@ -135,11 +137,12 @@ function ServiceNav({ project, service }: { project: Project; service?: Service 
 /** Ledger: icons only, named for screen readers and on hover. */
 function Rail({ project, projects, search }: NavProps) {
   const { pathname } = useLocation();
-  const cell = (on: boolean) => cx("grid size-11 shrink-0 place-items-center rounded-[14px] transition-colors", on ? "bg-sunken text-ink" : "text-muted hover:bg-hover hover:text-ink");
+  const cell = (on: boolean) => cx("grid size-11 shrink-0 place-items-center rounded-[14px] press", on ? "is-on text-ink" : "text-muted hover:bg-hover hover:text-ink");
   const icon = ([to, label, Icon]: Place, on: boolean) => <Link key={to} to={to} aria-label={label} title={label} aria-current={on ? "page" : undefined} className={cell(on)}><Icon size={20} strokeWidth={1.5} /></Link>;
   const base = project && `/p/${project.slug}`;
   return (
-    <div className="flex min-h-0 flex-1 flex-col items-center gap-1.5 overflow-y-auto pt-5 pb-3 [scrollbar-width:none]">
+    <div className="relative isolate flex min-h-0 flex-1 flex-col items-center gap-1.5 overflow-y-auto pt-5 pb-3 [scrollbar-width:none]">
+      <Glide name="rail" className="rounded-[14px] bg-sunken" />
       <ProjectMenu projects={projects} trigger={<button aria-label="Projects" title="Projects" className="mb-3 grid size-11 shrink-0 place-items-center rounded-[14px] text-xl font-bold hover:bg-hover">H</button>} />
       <nav aria-label="Project" className="flex flex-col gap-1.5">
         {base ? places(base).map((p, i) => icon(p, i === 0 ? pathname === base || pathname.startsWith("/s/") : pathname === p[0] || (i === 1 && pathname.startsWith("/d/")))) : icon(["/", "Projects", LayoutGrid], pathname === "/")}
@@ -212,8 +215,8 @@ function Palette({ open, onOpenChange }: { open: boolean; onOpenChange: (o: bool
   return (
     <RDialog.Root open={open} onOpenChange={(o) => { onOpenChange(o); setQ(""); setAt(0); }}>
       <RDialog.Portal>
-        <RDialog.Overlay className="fixed inset-0 z-40 bg-black/50 backdrop-blur-[2px]" />
-        <RDialog.Content aria-describedby={undefined} className="animate-appear lift fixed inset-x-3 top-[14vh] z-50 mx-auto max-w-xl overflow-hidden rounded-2xl">
+        <RDialog.Overlay className="animate-veil fixed inset-0 z-40 bg-black/50 backdrop-blur-[2px]" />
+        <RDialog.Content aria-describedby={undefined} className="animate-pop lift fixed inset-x-3 top-[14vh] z-50 mx-auto max-w-xl overflow-hidden rounded-2xl">
           <RDialog.Title className="sr-only">Search</RDialog.Title>
           <div className="flex items-center gap-3 border-b px-4">
             <Search size={17} className="shrink-0 text-faint" />
@@ -225,14 +228,14 @@ function Palette({ open, onOpenChange }: { open: boolean; onOpenChange: (o: bool
               }}
               className="h-13 w-full bg-transparent text-base outline-none placeholder:text-faint max-sm:text-[1rem]" />
           </div>
-          <ul id="hits" role="listbox" aria-label="Results" className="p-2">
+          <div className="relative isolate"><Glide className="rounded-lg bg-sunken" /><ul id="hits" role="listbox" aria-label="Results" className="p-2">
             {hits.map((h, i) => (
-              <li key={h.to + h.label} id={`hit-${i}`} role="option" aria-selected={i === at} onPointerMove={() => setAt(i)} onClick={() => pick(h)} className={cx("flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2.5", i === at && "bg-sunken")}>
+              <li key={h.to + h.label} id={`hit-${i}`} role="option" aria-selected={i === at} onPointerMove={() => setAt(i)} onClick={() => pick(h)} className={cx("flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2.5", i === at && "is-on")}>
                 <h.icon size={16} strokeWidth={1.7} className="text-muted" /><span className="truncate">{h.label}</span><span className="ml-auto truncate text-sm text-muted">{h.hint}</span>
               </li>
             ))}
             {hits.length === 0 && <li className="px-3 py-6 text-center text-muted">Nothing matches “{q}”.</li>}
-          </ul>
+          </ul></div>
         </RDialog.Content>
       </RDialog.Portal>
     </RDialog.Root>
@@ -281,13 +284,13 @@ export function Shell() {
             </header>
             <main id="main" className="flex-1"><Outlet /></main>
           </div>
-          <aside ref={setSlot} aria-label="Details" className="shrink-0 empty:hidden max-dock:border-t dock:w-(--aside-w) dock:overflow-y-auto dock:border-l dock:[background:var(--aside)]" />
+          <aside ref={setSlot} aria-label="Details" className="shrink-0 empty:hidden max-dock:border-t dock:w-(--aside-w) dock:overflow-x-hidden dock:overflow-y-auto dock:border-l dock:[background:var(--aside)]" />
         </div>
       </div>
       <RDialog.Root open={drawer} onOpenChange={setDrawer}>
         <RDialog.Portal>
-          <RDialog.Overlay className="fixed inset-0 z-30 bg-black/50 lg:hidden" />
-          <RDialog.Content aria-describedby={undefined} className="fixed inset-y-0 left-0 z-40 flex w-72 max-w-[85vw] flex-col bg-pop shadow-2xl lg:hidden">
+          <RDialog.Overlay className="animate-veil fixed inset-0 z-30 bg-black/50 lg:hidden" />
+          <RDialog.Content aria-describedby={undefined} className="animate-drawer fixed inset-y-0 left-0 z-40 flex w-72 max-w-[85vw] flex-col bg-pop shadow-2xl lg:hidden">
             <RDialog.Title className="sr-only">Navigation</RDialog.Title>
             <RDialog.Close asChild><IconButton label="Close navigation" icon={X} className="absolute top-3 -right-11 bg-pop" /></RDialog.Close>
             <Sidebar {...nav} services={style === "focus"} />

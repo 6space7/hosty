@@ -7,6 +7,7 @@ import { useDock, useLook } from "../lib/look";
 import { projectTabs } from "../shell";
 import { Badge, Button, buttonClass, Confirm, Empty, Facts, Field, Form, Input, Inspector, inTrouble, List, Loading, Notice, Page, PageTabs, Section, Select, serviceState, Status, Tabs, Textarea } from "../ui";
 import { ServiceIcon } from "../ui/brand";
+import { Glide } from "../ui/motion";
 import { CpuSpark, Glance, MetricsView, percent, Trio } from "./metrics";
 import { RuntimeLogs } from "./runtime-logs";
 import { ServiceActions, useServiceLog } from "./service";
@@ -37,7 +38,7 @@ export function ServiceRow({ s, picked, onPick }: { s: Service; picked?: boolean
   const running = s.usage && s.health.state !== "stopped";
   const ledger = style === "ledger";
   return (
-    <li onDoubleClick={() => go(`/s/${s.id}`)} className={cx("relative grid items-center gap-x-4", ledger ? "min-h-18 grid-cols-[2rem_minmax(0,1fr)_auto] py-2 hover:bg-hover md:grid-cols-[2rem_minmax(0,1fr)_7.5rem_4rem_5rem]" : "min-h-15 grid-cols-[1.5rem_minmax(0,1fr)_auto] px-4.5 py-2 md:grid-cols-[1.5rem_minmax(0,1fr)_7rem_5.75rem_4.5rem]", !ledger && (picked ? "bg-sunken" : "hover:bg-hover"))}>
+    <li onDoubleClick={() => go(`/s/${s.id}`)} className={cx("relative grid items-center gap-x-4 transition-colors duration-200", ledger ? "min-h-18 grid-cols-[2rem_minmax(0,1fr)_auto] py-2 hover:bg-hover md:grid-cols-[2rem_minmax(0,1fr)_7.5rem_4rem_5rem]" : "min-h-15 grid-cols-[1.5rem_minmax(0,1fr)_auto] px-4.5 py-2 md:grid-cols-[1.5rem_minmax(0,1fr)_7rem_5.75rem_4.5rem]", !ledger && (picked ? "is-on" : "hover:bg-hover"))}>
       <ServiceIcon s={s} size={ledger ? 26 : 21} />
       <div className="min-w-0">
         <Link to={`/s/${s.id}`} aria-current={picked || undefined} onClick={(e) => { if (onPick && !e.metaKey && !e.ctrlKey && !e.shiftKey) { e.preventDefault(); onPick(); } }} className={cx("block truncate font-medium after:absolute after:inset-0", ledger && "text-xl tracking-[-0.02em]")}>{s.name}</Link>
@@ -56,7 +57,7 @@ function ServicePane({ s }: { s: Service }) {
   const failed = s.latest_deployment?.status === "failed" && s.latest_deployment;
   const running = !!s.active_deployment_id && s.health.state !== "stopped";
   return (
-    <div className="px-(--gutter) pt-6 pb-8 dock:flex dock:min-h-full dock:flex-col dock:px-5.5 dock:pt-(--top)">
+    <div className="enter-side px-(--gutter) pt-6 pb-8 dock:flex dock:min-h-full dock:flex-col dock:px-5.5 dock:pt-(--top)">
       <div className="flex min-h-9 items-center gap-2">
         <h2 className="min-w-0 flex-1 text-xl font-semibold tracking-[-0.02em]"><Link to={`/s/${s.id}`} title={`Open ${s.name}`} className="flex min-w-0 items-center gap-1 hover:underline"><span className="truncate">{s.name}</span><ChevronRight size={16} strokeWidth={1.8} className="shrink-0 text-muted" /></Link></h2>
         <ServiceActions s={s} />
@@ -108,7 +109,7 @@ export function Overview() {
   const order: Service["kind"][] = ["app", "compose", "database"];
   const services = [...p.services].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
   const picked = services.find((s) => s.slug === params.get("service")) ?? services.find(inTrouble) ?? services[0];
-  const list = <List className="mb-7">{services.map((s) => <ServiceRow key={s.id} s={s} picked={selects && s === picked} onPick={selects ? () => setParams({ service: s.slug }, { replace: true, preventScrollReset: true }) : undefined} />)}</List>;
+  const list = <div className="relative isolate mb-7 overflow-hidden rounded-xl in-data-[style=ledger]:rounded-none"><Glide className="bg-sunken" /><List>{services.map((s) => <ServiceRow key={s.id} s={s} picked={selects && s === picked} onPick={selects ? () => setParams({ service: s.slug }, { replace: true, preventScrollReset: true }) : undefined} />)}</List></div>;
   const recent = <Section title={<Link to="deployments" className="hover:underline">Deployments</Link>} actions={<Link to="deployments" className="text-muted hover:text-ink">See all</Link>}><DeploymentList items={deployments?.slice(0, 6)} showService plain /></Section>;
   return (
     <Page title={p.name} description={style === "ledger" && services.length > 0 ? health(services) : p.description} actions={services.length > 0 && add}

@@ -62,9 +62,9 @@ function Crosshair({ plot: { hover, left, y, clock }, times, series, format }: {
   if (hover === null) return null;
   return (
     <>
-      <div className="pointer-events-none absolute inset-y-0 border-l border-line-strong" style={{ left: `${left}%` }} />
-      {series.map((s) => s.values[hover] != null && <i key={s.label} className="pointer-events-none absolute size-2.5 -translate-1/2 rounded-full ring-3 ring-pop" style={{ background: s.color, left: `${left}%`, top: y(s.values[hover]!) }} />)}
-      <div className="lift pointer-events-none absolute top-0 z-10 min-w-36 rounded-lg px-3.5 py-2.5 whitespace-nowrap" style={left > 50 ? { right: `calc(${100 - left}% + 14px)` } : { left: `calc(${left}% + 14px)` }}>
+      <div className="pointer-events-none absolute inset-y-0 border-l border-line-strong transition-[left] duration-100 ease-out" style={{ left: `${left}%` }} />
+      {series.map((s) => s.values[hover] != null && <i key={s.label} className="pointer-events-none absolute size-2.5 -translate-1/2 rounded-full ring-3 ring-pop transition-[left,top] duration-100 ease-out" style={{ background: s.color, left: `${left}%`, top: y(s.values[hover]!) }} />)}
+      <div className="animate-fade lift pointer-events-none absolute top-0 z-10 min-w-36 rounded-lg px-3.5 py-2.5 whitespace-nowrap" style={left > 50 ? { right: `calc(${100 - left}% + 14px)` } : { left: `calc(${left}% + 14px)` }}>
         <div className="tnum mb-1 text-sm text-muted">{clock(times[hover])}</div>
         {series.map((s) => (
           <div key={s.label} className="flex items-center gap-2 py-px text-sm">
@@ -97,7 +97,7 @@ export function AreaChart({ title, times, values, format, height, markers = [], 
   return (
     <div className={className}>
       <div ref={plot.box} className="[container-type:inline-size] relative touch-pan-y" style={{ height }} {...plot.handlers}>
-        <svg viewBox={`0 0 ${W} ${height}`} preserveAspectRatio="none" className="absolute inset-0 size-full" aria-hidden>
+        <svg viewBox={`0 0 ${W} ${height}`} preserveAspectRatio="none" className="animate-draw absolute inset-0 size-full" aria-hidden>
           <linearGradient id={`${id}g`} x1="0" y1="0" x2="0" y2="1"><stop stopColor="var(--chart)" stopOpacity={quiet ? 0.16 : 0.3} /><stop offset="1" stopColor="var(--chart)" stopOpacity={0} /></linearGradient>
           {plot.runs(values).map((r, i) => (
             <g key={i}>
@@ -113,7 +113,7 @@ export function AreaChart({ title, times, values, format, height, markers = [], 
           // A label needs space up to the next release. The last one may lean the other way.
           const flip = room < 14 && i === shown.length - 1 && before > 28;
           return (
-            <div key={m.id} className={cx("absolute inset-y-0 border-l", m.failed ? "border-bad!" : "border-ink/45")} style={{ left: `${left}%` }}>
+            <div key={m.id} className={cx("animate-fade absolute inset-y-0 border-l", m.failed ? "border-bad!" : "border-ink/45")} style={{ left: `${left}%`, animationDelay: `${left * 9}ms` }}>
               {(room >= 14 || flip) && (
                 <Link to={`/d/${m.id}`} title={m.label} style={{ maxWidth: `calc(${flip ? before / 2 : room}cqw - 1rem)` }} className={cx("absolute top-0 truncate text-sm hover:underline", flip ? "right-2" : "left-2", room < 32 && "max-sm:hidden", m.failed && "text-bad")}>{m.failed && "Failed: "}{m.label}</Link>
               )}
@@ -154,7 +154,7 @@ export function LineChart({ title, times, series, format, max, binary, height = 
           {ticks.map((f) => <span key={f}>{format(top * f)}</span>)}
         </div>
         <div ref={box} className="relative min-w-0 flex-1 touch-pan-y" style={{ height }} {...plot.handlers}>
-          <svg viewBox={`0 0 ${W} ${height}`} preserveAspectRatio="none" className="absolute inset-0 size-full overflow-visible" aria-hidden>
+          <svg viewBox={`0 0 ${W} ${height}`} preserveAspectRatio="none" className="animate-draw absolute inset-0 size-full overflow-visible" aria-hidden>
             {ticks.map((f) => <line key={f} x1={0} x2={W} y1={f * height} y2={f * height} stroke="var(--line)" strokeDasharray={f === 1 ? undefined : "3 6"} vectorEffect="non-scaling-stroke" />)}
             {series.length === 1 && <linearGradient id={`${id}g`} x1="0" y1="0" x2="0" y2="1"><stop stopColor={series[0].color} stopOpacity={0.26} /><stop offset="1" stopColor={series[0].color} stopOpacity={0} /></linearGradient>}
             {series.map((s) => runs(s.values).map((r, i) => (
@@ -178,7 +178,7 @@ export function Spark({ values, className }: { values: number[]; className?: str
   if (values.length < 2) return <span className={className} />;
   const top = Math.max(...values, 0.001) * 1.15;
   return (
-    <svg viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden className={cx("overflow-visible opacity-75", className)}>
+    <svg viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden className={cx("animate-draw overflow-visible opacity-75", className)}>
       <path d={smooth(values.map((v, i) => [(i / (values.length - 1)) * 100, 29 - (v / top) * 28]))} fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
     </svg>
   );
@@ -201,7 +201,7 @@ export function Meter({ value, label }: { value: number; label: string }) {
   const pct = Math.min(100, Math.max(0, value * 100));
   return (
     <div role="meter" aria-label={label} aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100} className="h-1.5 overflow-hidden rounded-full bg-line">
-      <div className={cx("h-full rounded-full transition-[width] duration-500", pct > 90 ? "bg-bad" : pct > 75 ? "bg-warn" : "bg-(--chart)")} style={{ width: `${pct}%` }} />
+      <div className={cx("animate-grow h-full rounded-full transition-[width,background-color] duration-700 ease-(--ease)", pct > 90 ? "bg-bad" : pct > 75 ? "bg-warn" : "bg-(--chart)")} style={{ width: `${pct}%` }} />
     </div>
   );
 }
