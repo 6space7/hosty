@@ -140,9 +140,9 @@ export class Hosty {
 }
 
 /** Requests a host through the reverse proxy. */
-export function web(host, path = "/", { tls = false, headers = {} } = {}) {
+export function web(host, path = "/", { tls = false, headers = {}, agent = false } = {}) {
   return new Promise((ok, fail) => {
-    const options = { host: "127.0.0.1", port: tls ? PORTS.https : PORTS.http, path, headers: { host, ...headers }, agent: false, timeout: 15000 };
+    const options = { host: "127.0.0.1", port: tls ? PORTS.https : PORTS.http, path, headers: { host, ...headers }, agent, timeout: 15000 };
     const req = (tls ? requestTls : request)({ ...options, servername: host, rejectUnauthorized: false }, (res) => {
       let body = "";
       res.setEncoding("utf8");

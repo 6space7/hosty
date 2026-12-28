@@ -14,4 +14,5 @@ What Hosty does not do yet, roughly in the order it seems useful. Issues and dis
 - Services that call each other inside a project may reach a container that is still starting during a deployment of the callee. Traffic through a domain never does.
 - Restoring a PostgreSQL backup replaces what the backup contains. Tables created after it was taken stay.
 - Backing up volumes pauses the containers for as long as the copy takes. Databases inside Compose stacks are copied as files this way, not dumped.
-- Adding or removing an address reloads the proxy: a domain, a new service or a preview. Each reload can drop a few connections to any application on a busy server (about two per reload in our load test). Deploying a new version of an existing service does not, unless its number of replicas changed.
+- An address reached by hand over HTTPS (`tls: internal`) still reloads the proxy when it is added or removed, as does a change of the certificate e-mail. A reload can close a few connections without an answer on a busy server. Everything else, public domains included, no longer reloads.
+- A public domain gets its certificate at its first HTTPS request. Hosty makes that request itself when the domain is added, so visitors rarely wait for it.

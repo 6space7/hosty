@@ -55,7 +55,7 @@ If any step fails, the new containers are removed and the old release keeps serv
 
 Services with a volume or a public port cannot run twice at once. They are stopped before the new container starts, so they have a short interruption.
 
-**Switching traffic without a reload.** A Caddy reload drops a few connections on a busy server. Container addresses are therefore kept in small files that Caddy reads per request. A deployment replaces those files. Caddy reloads only when domains, certificates or the number of replicas change.
+**Routing without reloads.** A Caddy reload closes connections it has accepted but not yet read from, so a busy server loses a few requests each time. Hosty therefore gives Caddy one configuration that names no host. Every address is a directory of empty files whose names carry the answer: the containers behind it, whether it uses HTTPS, where it redirects. Caddy looks the host up on each request, and a deployment, a new domain, a preview or a change of replicas only renames files. Certificates for public domains are issued at the first request, after Caddy has asked whether Hosty knows the host. Only certificates from the built-in authority (`tls: internal`) and the certificate e-mail are part of the configuration and need a reload.
 
 ## Permissions
 

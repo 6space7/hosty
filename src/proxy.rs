@@ -1,9 +1,21 @@
-//! Caddy, run as one container per server. The whole configuration is derived from the database and
-//! applied atomically, so there is no incremental proxy state that could drift.
+//! Caddy, run as one container per server.
 //!
-//! Caddy drops a few connections whenever it reloads. Addresses of containers therefore live in small
-//! files that Caddy reads per request: moving traffic to a new release replaces those files, and a
-//! reload happens only when hosts, certificates or the number of replicas change.
+//! Caddy loses requests whenever it reloads: the old listener closes every connection whose
+//! request it has not read yet. So its configuration never changes while Hosty runs. It holds no
+//! host names at all. What a host leads to is written as empty files into one directory per host,
+//! and the configuration looks them up on every request:
+//!
+//! ```text
+//! /config/routes/h/app.example.com/u0=web-1:3000    first container
+//!                                  u1=web-2:3000    second container
+//!                                  tls              serve it over HTTPS
+//!                                  acme             it may get a public certificate
+//! /config/routes/h/www.example.com/to=https:app.example.com
+//! ```
+//!
+//! Certificates are issued on the first visit, after Caddy has asked itself whether the host has
+//! an `acme` file. Only a new set of hosts with self-signed certificates, or a new ACME email,
+//! still reloads Caddy.
 use crate::{app::Ctx, docker::Docker, models::*, util};
 use anyhow::{Context, Result};
 use serde_json::{json, Value};
@@ -112,11 +124,39 @@ enum Handler {
     Redirect(String),
 }
 
-/// Directory inside the proxy container that holds one file per upstream.
-const UPSTREAMS: &str = "/config/upstreams";
+/// Directory inside the proxy container that holds one directory per host.
+const ROUTES: &str = "/config/routes/h";
+/// Where Caddy asks whether it may get a certificate for a host.
+const ASK: &str = "localhost:2018";
+/// As many as a service may have replicas.
+const MAX_UPSTREAMS: usize = 20;
 
-fn upstream_file(host: &str, n: usize) -> String {
-    format!("{UPSTREAMS}/{host}.{n}")
+/// The files that describe the routes, one per line and relative to `ROUTES`.
+fn files(routes: &[Route]) -> String {
+    let mut files = String::new();
+    for r in routes {
+        // Host names are validated and container names are generated, so neither needs quoting.
+        let host = r.host.to_lowercase();
+        match &r.handler {
+            Handler::Upstreams(list) => {
+                for (n, address) in list.iter().take(MAX_UPSTREAMS).enumerate() {
+                    files += &format!("{host}/u{n}={address}\n");
+                }
+            }
+            Handler::Redirect(to) => {
+                let (scheme, rest) = to.split_once("://").unwrap_or(("https", to));
+                files += &format!("{host}/to={scheme}:{rest}\n");
+            }
+        }
+        if r.tls != "off" {
+            files += &format!("{host}/tls\n");
+        }
+        // Only these may get a certificate on demand; the built-in authority has its own list.
+        if r.tls == "auto" {
+            files += &format!("{host}/acme\n");
+        }
+    }
+    files
 }
 
 /// Brings one server's proxy in line with the database.
@@ -126,42 +166,96 @@ pub async fn sync(ctx: &Ctx, server_id: &str) -> Result<()> {
         return Ok(());
     };
     let routes = routes(ctx, &server)?;
-    let config = render(&routes, ctx.db.setting("acme_email").as_deref()).to_string();
+    let mut internal: Vec<String> = routes
+        .iter()
+        .filter(|r| r.tls == "internal")
+        .map(|r| r.host.to_lowercase())
+        .collect();
+    internal.sort();
+    let config = render(&internal, ctx.db.setting("acme_email").as_deref());
     let docker = ctx.docker(&server);
-    // Host names are validated and container names are generated, so neither needs quoting.
-    let mut files = String::new();
-    let mut keep = String::new();
-    for r in &routes {
-        if let Handler::Upstreams(list) = &r.handler {
-            for (n, address) in list.iter().enumerate() {
-                let path = upstream_file(&r.host, n);
-                files += &format!("put {path} {address}\n");
-                keep += &format!(" {path} ");
-            }
-        }
-    }
-    // Files are renamed into place, so a request sees either the old or the new address. Unused ones
-    // go last, once the running configuration no longer mentions them.
+    // New files appear before stale ones go, so a host that stays always leads somewhere.
+    // Caddy keeps reading the files of an earlier version until it has the new configuration.
     let script = format!(
         r#"set -e
-mkdir -p {UPSTREAMS}
-put() {{ printf %s "$2" > "$1.new"; mv "$1.new" "$1"; }}
-{files}cat > /config/hosty.json.new
+mkdir -p {ROUTES}
+cd {ROUTES}
+keep='
+'
+while IFS= read -r f && [ "$f" != . ]; do
+  mkdir -p "{ROUTES}/${{f%%/*}}"
+  [ "${{f##*/}}" != acme ] || [ -e "{ROUTES}/$f" ] || echo "new ${{f%%/*}}"
+  : > "{ROUTES}/$f"
+  keep="$keep$f
+"
+done
+for f in */*; do
+  case "$keep" in *"
+$f
+"*) ;; *) rm -f "{ROUTES}/$f" ;; esac
+done
+find {ROUTES} -mindepth 1 -maxdepth 1 -type d -empty -delete
+cat > /config/hosty.json.new
 if ! cmp -s /config/hosty.json.new /config/hosty.json || [ ! -f /config/caddy/autosave.json ]; then
-  caddy reload --config /config/hosty.json.new 2>&1
+  caddy reload --config /config/hosty.json.new >&2
   mv /config/hosty.json.new /config/hosty.json
 fi
-for f in {UPSTREAMS}/*; do case '{keep}' in *" $f "*) ;; *) rm -f "$f" ;; esac; done"#
+rm -rf /config/upstreams"#
     );
-    docker
+    // Written out here because it nests deeper than serde_json reads back.
+    let input = format!("{}.\n{config}", files(&routes));
+    let out = docker
         .exec_ok(
             &container(ctx),
             &["sh", "-c", &script],
-            Some(config.as_bytes()),
+            Some(input.as_bytes()),
         )
         .await
         .context("updating the reverse proxy")?;
+    let fresh: Vec<String> = out
+        .lines()
+        .filter_map(|l| l.strip_prefix("new "))
+        .map(String::from)
+        .collect();
+    if !fresh.is_empty() {
+        tokio::spawn(first_visit(ctx.clone(), server, fresh));
+    }
     Ok(())
+}
+
+/// Caddy gets a certificate when a host is first visited. Visiting right away spares the first
+/// person the wait.
+async fn first_visit(ctx: Ctx, server: Server, hosts: Vec<String>) {
+    let target = if server.is_local {
+        let bind = match ctx.cfg.proxy_bind.as_str() {
+            "0.0.0.0" | "" => "127.0.0.1",
+            bind => bind,
+        };
+        format!("{bind}:{}", ctx.cfg.https_port)
+    } else {
+        format!("{}:443", server.host)
+    };
+    let Some(address) = tokio::net::lookup_host(&target)
+        .await
+        .ok()
+        .and_then(|mut a| a.next())
+    else {
+        return;
+    };
+    for host in hosts {
+        // The certificate may be missing or self-signed at this point, and neither matters here.
+        let client = reqwest::Client::builder()
+            .resolve(&host, address)
+            .danger_accept_invalid_certs(true)
+            .timeout(Duration::from_secs(90))
+            .build();
+        if let Ok(client) = client {
+            let _ = client
+                .get(format!("https://{host}:{}/", address.port()))
+                .send()
+                .await;
+        }
+    }
 }
 
 fn routes(ctx: &Ctx, server: &Server) -> Result<Vec<Route>> {
@@ -247,73 +341,136 @@ fn upstreams(d: &Deployment, target: Option<&str>, port: Option<u16>) -> Vec<Str
         .collect()
 }
 
-fn render(routes: &[Route], email: Option<&str>) -> Value {
-    let mut secure = Vec::new();
-    let mut plain = Vec::new();
-    let mut internal = Vec::new();
-    for r in routes {
-        let handle = match &r.handler {
-            Handler::Redirect(to) => json!([{
-                "handler": "static_response", "status_code": 308,
-                "headers": { "Location": [format!("{to}{{http.request.uri}}")] }
-            }]),
-            Handler::Upstreams(list) => json!([
-                { "handler": "encode", "encodings": { "zstd": {}, "gzip": {} }, "prefer": ["zstd", "gzip"] },
-                {
-                    "handler": "reverse_proxy",
-                    "upstreams": (0..list.len()).map(|n| json!({ "dial": format!("{{file.{}}}", upstream_file(&r.host, n)) })).collect::<Vec<_>>(),
-                    // Retry briefly so a restarting replica is skipped instead of surfacing a 502.
-                    "load_balancing": { "selection_policy": { "policy": "least_conn" }, "try_duration": "3s", "try_interval": "250ms" },
-                    // Shorter than the retry window: the same entry may point to a healthy container by then.
-                    "health_checks": { "passive": { "fail_duration": "2s" } },
-                    "flush_interval": -1
-                }
-            ]),
-        };
-        let route = json!({ "match": [{ "host": [r.host] }], "handle": handle, "terminal": true });
-        match r.tls.as_str() {
-            "off" => plain.push(route),
-            tls => {
-                if tls == "internal" {
-                    internal.push(r.host.clone());
-                }
-                secure.push(route);
+/// The whole configuration. It names no host, so it stays the same while routes come and go.
+fn render(internal: &[String], email: Option<&str>) -> Value {
+    let host_files = |pattern: &str| json!({ "file": { "root": format!("{ROUTES}/{{http.request.host}}"), "try_files": [pattern] } });
+    // Keeps what a file's name says, under `{http.regexp.<name>.1}`, and goes on with `then`.
+    let capture = |name: &str, pattern: &str, then: Value| {
+        json!([{ "handler": "subroute", "routes": [{
+            "match": [{ "vars_regexp": { "{http.matchers.file.relative}": { "name": name, "pattern": pattern } } }],
+            "handle": then
+        }] }])
+    };
+    let redirect = |to: &str| json!([{ "handler": "static_response", "status_code": 308, "headers": { "Location": [to] } }]);
+    // Built from the inside out: the routes that apply once `n` upstreams are known. Either there
+    // is one more, or these are all and the request goes to them.
+    let mut known = Value::Null;
+    for n in (1..=MAX_UPSTREAMS).rev() {
+        let proxy = json!({ "handle": [
+            { "handler": "encode", "encodings": { "zstd": {}, "gzip": {} }, "prefer": ["zstd", "gzip"] },
+            {
+                "handler": "reverse_proxy",
+                "upstreams": (0..n).map(|i| json!({ "dial": format!("{{http.regexp.u{i}.1}}") })).collect::<Vec<_>>(),
+                // Retry briefly so a restarting replica is skipped instead of surfacing a 502.
+                "load_balancing": { "selection_policy": { "policy": "round_robin" }, "try_duration": "3s", "try_interval": "100ms" },
+                "flush_interval": -1
             }
+        ] });
+        known = if known.is_null() {
+            json!([proxy])
+        } else {
+            let more = capture(
+                &format!("u{n}"),
+                &format!("^/u{n}=(.+)$"),
+                json!([{ "handler": "subroute", "routes": known }]),
+            );
+            json!([{ "match": [host_files(&format!("/u{n}=*"))], "handle": more }, proxy])
+        };
+    }
+    let lookup = |secure: bool| {
+        let mut found = known.as_array().cloned().unwrap_or_default();
+        if !secure {
+            let to_https = redirect("https://{http.request.host}{http.request.uri}");
+            found.insert(
+                0,
+                json!({ "match": [host_files("/tls")], "handle": to_https }),
+            );
         }
-    }
-    let not_found = json!({ "handle": [{
-        "handler": "static_response", "status_code": 404,
-        "headers": { "Content-Type": ["text/plain; charset=utf-8"] },
-        "body": "No deployment is available at this address.\n"
-    }] });
-    plain.push(not_found);
-    let mut acme = json!({ "module": "acme" });
-    if let Some(email) = email.filter(|e| !e.is_empty()) {
-        acme["email"] = email.into();
-    }
-    let mut policies = Vec::new();
-    if !internal.is_empty() {
-        policies.push(json!({ "subjects": internal, "issuers": [{ "module": "internal" }] }));
-    }
-    policies.push(json!({ "issuers": [acme] }));
+        let by_host = json!([
+            {
+                "match": [host_files("/u0=*")],
+                "handle": capture("u0", "^/u0=(.+)$", json!([{ "handler": "subroute", "routes": found }]))
+            },
+            {
+                "match": [host_files("/to=*")],
+                "handle": capture(
+                    "to",
+                    "^/to=(https?):(.+)$",
+                    redirect("{http.regexp.to.1}://{http.regexp.to.2}{http.request.uri}")
+                )
+            },
+        ]);
+        // Directories are in lower case, and Caddy can only lower a name in a template.
+        let lower = r#"{{ .RespHeader.Set "Location" (printf "%s://%s%s" (placeholder "http.request.scheme") (lower .Req.Host) .Req.URL.RequestURI) }}"#;
+        json!([
+            {
+                // Anything else in a host name could be read as a pattern or a path.
+                "match": [{ "vars_regexp": { "{http.request.host}": { "pattern": "^[a-z0-9.-]+$" } } }],
+                "handle": [{ "handler": "subroute", "routes": by_host }]
+            },
+            {
+                "match": [{ "header_regexp": { "Host": { "pattern": "[A-Z]" } } }],
+                "handle": [
+                    { "handler": "templates", "mime_types": ["text/plain"] },
+                    { "handler": "static_response", "status_code": 308, "headers": { "Content-Type": ["text/plain"] }, "body": lower }
+                ]
+            },
+            { "handle": [{
+                "handler": "static_response", "status_code": 404,
+                "headers": { "Content-Type": ["text/plain; charset=utf-8"] },
+                "body": "No deployment is available at this address.\n"
+            }] }
+        ])
+    };
     let errors = json!({ "routes": [{ "handle": [{
         "handler": "static_response", "status_code": "{http.error.status_code}",
         "headers": { "Content-Type": ["text/plain; charset=utf-8"] },
         "body": "{http.error.status_code} {http.error.status_text}\nThe application is not responding.\n"
     }] }] });
-    // Only failed requests reach the log, because of its level.
+    let ask = json!([
+        {
+            "match": [{
+                "vars_regexp": { "{http.request.uri.query.domain}": { "pattern": "^[a-z0-9.-]+$" } },
+                "file": { "root": ROUTES, "try_files": ["/{http.request.uri.query.domain}/acme"] }
+            }],
+            "handle": [{ "handler": "static_response", "status_code": 200 }]
+        },
+        { "handle": [{ "handler": "static_response", "status_code": 404 }] }
+    ]);
+    let mut acme = json!({ "module": "acme" });
+    if let Some(email) = email.filter(|e| !e.is_empty()) {
+        acme["email"] = email.into();
+    }
+    let mut policies = Vec::new();
+    let mut tls = json!({});
+    if !internal.is_empty() {
+        policies.push(json!({ "subjects": internal, "issuers": [{ "module": "internal" }] }));
+        tls["certificates"] = json!({ "automate": internal });
+    }
+    policies.push(json!({ "on_demand": true, "issuers": [acme] }));
+    tls["automation"] = json!({
+        "on_demand": { "permission": { "module": "http", "endpoint": format!("http://{ASK}/") } },
+        "policies": policies
+    });
+    // Certificates and redirects are decided per request above, so Caddy must not add its own.
+    let auto = json!({ "disable_redirects": true });
     json!({
         "admin": { "listen": "localhost:2019" },
-        "logging": { "logs": { "default": { "level": "WARN" } } },
+        // Requests that failed, and why. Everything else only from warnings up.
+        "logging": { "logs": {
+            "default": { "level": "WARN", "exclude": ["http.log.error"] },
+            "errors": { "level": "DEBUG", "include": ["http.log.error"] }
+        } },
         "apps": {
             "http": {
                 "grace_period": "10s",
                 "servers": {
-                    "https": { "listen": [":443"], "routes": secure, "errors": errors, "logs": {} },
-                    "http": { "listen": [":80"], "routes": plain, "errors": errors, "logs": {} },
+                    "https": { "listen": [":443"], "routes": lookup(true), "errors": errors, "logs": {}, "tls_connection_policies": [{}], "automatic_https": auto },
+                    "http": { "listen": [":80"], "routes": lookup(false), "errors": errors, "logs": {}, "automatic_https": auto },
+                    "ask": { "listen": [ASK], "routes": ask, "automatic_https": auto },
                 }
             },
-            "tls": { "automation": { "policies": policies } }
+            "tls": tls
         }
     })
 }
@@ -383,45 +540,50 @@ mod tests {
     use super::*;
 
     #[test]
-    fn renders_tls_modes_separately() {
-        let up = || Handler::Upstreams(vec!["c:3000".into()]);
+    fn routes_become_files() {
         let routes = [
             Route {
-                host: "a.example.com".into(),
+                host: "A.example.com".into(),
                 tls: "auto".into(),
-                handler: up(),
-            },
-            Route {
-                host: "b.test.dev".into(),
-                tls: "internal".into(),
-                handler: up(),
+                handler: Handler::Upstreams(vec!["c-0:3000".into(), "c-1:3000".into()]),
             },
             Route {
                 host: "c.1.2.3.4.sslip.io".into(),
                 tls: "off".into(),
-                handler: up(),
+                handler: Handler::Upstreams(vec!["d:80".into()]),
             },
             Route {
                 host: "www.example.com".into(),
-                tls: "auto".into(),
-                handler: Handler::Redirect("https://example.com".into()),
+                tls: "internal".into(),
+                handler: Handler::Redirect("https://a.example.com".into()),
             },
         ];
-        let c = render(&routes, Some("ops@example.com"));
-        let servers = &c["apps"]["http"]["servers"];
-        assert_eq!(servers["https"]["routes"].as_array().unwrap().len(), 3);
         assert_eq!(
-            servers["http"]["routes"].as_array().unwrap().len(),
-            2,
-            "plain host plus catch-all"
+            files(&routes),
+            "a.example.com/u0=c-0:3000\na.example.com/u1=c-1:3000\na.example.com/tls\na.example.com/acme\n\
+             c.1.2.3.4.sslip.io/u0=d:80\n\
+             www.example.com/to=https:a.example.com\nwww.example.com/tls\n"
         );
+    }
+
+    #[test]
+    fn the_configuration_names_no_host() {
+        let c = render(&[], None);
+        let plain = c.to_string();
+        assert_eq!(c, render(&[], Some("")), "stays the same between syncs");
+        let tls = &c["apps"]["tls"];
+        assert_eq!(tls["automation"]["policies"][0]["on_demand"], true);
+        assert!(tls["certificates"].is_null());
+        // Twenty upstreams deep, and the deepest route sends to all of them.
+        assert!(plain.contains(r#"{"dial":"{http.regexp.u19.1}"}"#) && !plain.contains("u20"));
+
+        let c = render(&["b.test.dev".into()], Some("ops@example.com"));
+        let policies = &c["apps"]["tls"]["automation"]["policies"];
+        assert_eq!(policies[0]["subjects"][0], "b.test.dev");
+        assert_eq!(policies[1]["issuers"][0]["email"], "ops@example.com");
         assert_eq!(
-            c["apps"]["tls"]["automation"]["policies"][0]["subjects"][0],
+            c["apps"]["tls"]["certificates"]["automate"][0],
             "b.test.dev"
-        );
-        assert_eq!(
-            c["apps"]["tls"]["automation"]["policies"][1]["issuers"][0]["email"],
-            "ops@example.com"
         );
     }
 

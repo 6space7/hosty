@@ -1,7 +1,7 @@
 // Each suite works in projects of its own, so they run in parallel against one instance.
 import { mkdtempSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { createHmac } from "node:crypto";
-import { createServer } from "node:http";
+import { Agent, createServer } from "node:http";
 import { createServer as createTcp } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -75,6 +75,46 @@ export const releases = (h) => forge(async (f) => {
   await Promise.all(load);
   equal(Object.keys(seen).sort(), ["v1", "v2"], `no failed request during rollout ${JSON.stringify(seen)}`);
   equal((await containersOf(s)).length, 2, "old containers are gone");
+
+  // Addresses, services and replicas come and go without one dropped request,
+  // on new connections and on connections that stay open.
+  const kept = new Agent({ keepAlive: true, maxSockets: 4 });
+  const counts = {};
+  let done = false;
+  const busy = Array.from({ length: 8 }, async (_, i) => {
+    while (!done) {
+      const r = await web(host, "/", { agent: i < 4 ? kept : false }).catch((e) => ({ status: e.message, body: "" }));
+      const key = r.status === 200 ? r.body : `error ${r.status}`;
+      counts[key] = (counts[key] ?? 0) + 1;
+      await sleep(5);
+    }
+  });
+  const reloads = async () => {
+    const id = await docker("ps", "-q", "--filter", `label=hosty.managed=${NS}`, "--filter", "label=hosty.role=proxy");
+    return (await run("docker", ["logs", id], { maxBuffer: 1 << 26 })).stderr.split("load complete").length - 1;
+  };
+  const before = await reloads();
+  for (let i = 0; i < 4; i++) {
+    const d = await h.post(`/services/${s.id}/domains`, { host: `extra${i}.example.test`, tls: "off" });
+    await until("the new address", async () => (await web(`extra${i}.example.test`)).body === "v2", 15);
+    await h.del(`/domains/${d.id}`);
+    await until("the address to go", async () => (await web(`extra${i}.example.test`)).status === 404, 15);
+  }
+  const side = await h.post(`/projects/${p.id}/services`, { name: "side", config: { source: { type: "image", image: "nginx:alpine" } } });
+  await h.live(side);
+  await h.patch(`/services/${s.id}`, { config: { replicas: 3 } });
+  await h.deployed((await h.post(`/services/${s.id}/deploy`, { reuse_image: true })).id);
+  await h.del(`/services/${side.id}`);
+  await until("the service to go", async () => (await web(hostOf(side))).status === 404, 30);
+  await h.patch(`/services/${s.id}`, { config: { replicas: 2 } });
+  await h.deployed((await h.post(`/services/${s.id}/deploy`, { reuse_image: true })).id);
+  await sleep(500);
+  done = true;
+  await Promise.all(busy);
+  kept.destroy();
+  equal(Object.keys(counts), ["v2"], `no failed request while routes change ${JSON.stringify(counts)}`);
+  check(counts.v2 > 500, `enough load to tell: ${counts.v2}`);
+  equal(await reloads(), before, "the proxy was not reloaded");
 
   // Broken releases never receive traffic.
   f.commit("demo/rel", { "server.js": "console.log('cannot start'); process.exit(3)" }, "crash");
@@ -398,7 +438,7 @@ export const domains = async (h) => {
   }, 30);
   check(page.body.includes("nginx"), "HTTPS response");
   equal((await web("secure.example.test")).status, 308, "HTTP redirects to HTTPS");
-  const moved = await web("www.example.test", "/a?b=1", { tls: true });
+  const moved = await until("the second certificate", () => web("www.example.test", "/a?b=1", { tls: true }), 30);
   equal([moved.status, moved.headers.location], [308, "https://secure.example.test/a?b=1"], "domain redirect");
   equal((await h.post(`/services/${s.id}/domains`, { host: "secure.example.test" }).catch((e) => e)).status, 409, "duplicate domain");
   equal((await h.post(`/services/${s.id}/domains`, { host: "bad host" }).catch((e) => e)).status, 400, "invalid domain");
@@ -654,8 +694,7 @@ export const cli = async (h) => {
   const out = await hosty("up", "--project", "From CLI", "--name", "site");
   check(out.includes("Ready: http"), out);
   const url = new URL(out.match(/Ready: (\S+)/)[1]);
-  // Suites next to this one add domains, and a request can fail while the proxy reloads (see the roadmap).
-  await until("the deployed directory", async () => (await web(url.host)).body === "up-1", 5);
+  equal((await web(url.host)).body, "up-1", "the deployed directory");
   const s = (await h.get("/services")).find((x) => x.name === "site" && x.project.name === "From CLI");
   const [c] = await containersOf(s);
   check(!(await docker("exec", c, "ls", "/app")).includes("secret.txt"), "ignored files are not uploaded");
