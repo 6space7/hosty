@@ -53,6 +53,7 @@ function ProjectMenu({ projects, trigger }: { projects: Project[]; trigger: Reac
 /** Modern lists the pages of the project; Focus lists its services. */
 function Sidebar({ project, projects, service, search, services }: NavProps & { services: boolean }) {
   const { pathname } = useLocation();
+  const can = useCan();
   return (
     <div className="flex min-h-0 flex-1 flex-col px-3 pt-4.5 pb-3">
       <div className="flex items-center pb-4 pl-3">
@@ -69,7 +70,8 @@ function Sidebar({ project, projects, service, search, services }: NavProps & { 
             {projects.length > 0 && <Heading>Open a project</Heading>}
             {projects.map((p) => <Item key={p.id} to={homeOf(p)}><span className="truncate">{p.name}</span></Item>)}</nav>
         </> : services ? <ServiceNav project={project} service={service} />
-          : <nav aria-label="Project" className="flex flex-col gap-0.5">{places(`/p/${project.slug}`).map(([to, label, icon], i) => <Item key={to} to={to} end={i === 0} icon={icon} active={i === 0 && service && !pathname.startsWith("/d/") ? true : i === 1 && pathname.startsWith("/d/") ? true : undefined}>{label}</Item>)}</nav>}
+          : <nav aria-label="Project" className="flex flex-col gap-0.5">{places(`/p/${project.slug}`).map(([to, label, icon], i) => <Item key={to} to={to} end={i === 0} icon={icon} active={i === 0 && service && !pathname.startsWith("/d/") ? true : i === 1 && pathname.startsWith("/d/") ? true : undefined}>{label}</Item>)}
+            {can.write && !project.deleting && <Item to={`/p/${project.slug}/new`} icon={Plus}>Add service</Item>}</nav>}
         <div className="mt-auto pt-2">
           <Servers />
           <nav aria-label="Main" className="mt-2 flex flex-col gap-0.5">{BOTTOM.map(([to, label, icon]) => <Item key={to} to={to} icon={icon} active={pathname.startsWith(to)}>{label}</Item>)}</nav>
@@ -128,6 +130,7 @@ function ServiceNav({ project, service }: { project: Project; service?: Service 
 /** Ledger: icons only, named for screen readers and on hover. */
 function Rail({ project, projects, search }: NavProps) {
   const { pathname } = useLocation();
+  const can = useCan();
   const cell = (on: boolean) => cx("grid size-11 shrink-0 place-items-center rounded-[14px] press", on ? "is-on text-ink" : "text-muted hover:bg-hover hover:text-ink");
   const icon = ([to, label, Icon]: Place, on: boolean) => <Link key={to} to={to} aria-label={label} title={label} aria-current={on ? "page" : undefined} className={cell(on)}><Icon size={20} strokeWidth={1.5} /></Link>;
   const base = project && `/p/${project.slug}`;
@@ -137,6 +140,7 @@ function Rail({ project, projects, search }: NavProps) {
       <ProjectMenu projects={projects} trigger={<button aria-label="Projects" title="Projects" className="mb-3 grid size-11 shrink-0 place-items-center rounded-[14px] text-xl font-bold hover:bg-hover">H</button>} />
       <nav aria-label="Project" className="flex flex-col gap-1.5">
         {base ? places(base).map((p, i) => icon(p, i === 0 ? pathname === base || pathname.startsWith("/s/") : pathname === p[0] || (i === 1 && pathname.startsWith("/d/")))) : icon(["/", "Projects", LayoutGrid], pathname === "/")}
+        {base && can.write && !project.deleting && icon([`${base}/new`, "Add service", Plus], pathname === `${base}/new`)}
       </nav>
       <div className="mt-auto flex flex-col items-center gap-1.5 pt-4">
         <button aria-label="Search" title={`Search (${shortcut})`} onClick={search} className={cell(false)}><Search size={20} strokeWidth={1.5} /></button>
