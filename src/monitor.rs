@@ -21,6 +21,8 @@ struct State {
     down: HashMap<String, Option<i64>>,
     last_schedule: i64,
     last_hourly: i64,
+    /// Servers whose proxy this process has written. A newer Hosty may lay routes out differently.
+    proxies: std::collections::HashSet<String>,
 }
 
 pub async fn run(ctx: Ctx) {
@@ -92,6 +94,10 @@ async fn check_server(ctx: &Ctx, server: &Server, state: &mut State) -> Result<(
         tracing::warn!("reverse proxy on {} is down, restoring it", server.name);
         proxy::ensure(ctx, server).await?;
         proxy::sync(ctx, &server.id).await?;
+        state.proxies.insert(server.id.clone());
+    } else if !state.proxies.contains(&server.id) {
+        proxy::sync(ctx, &server.id).await?;
+        state.proxies.insert(server.id.clone());
     }
 
     let mut by_service: HashMap<&str, Vec<&Value>> = HashMap::new();

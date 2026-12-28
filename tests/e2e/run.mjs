@@ -35,7 +35,7 @@ if (failed) {
   console.log("\nLast lines of the Hosty log:");
   console.log(readFileSync(join(h.dir, "hosty.log"), "utf8").split("\n").slice(-25).join("\n"));
   const proxy = (await docker("ps", "-q", "--filter", `label=hosty.managed=${NS}`, "--filter", "label=hosty.role=proxy")).trim();
-  if (proxy) console.log("Errors in the proxy log:\n" + (await run("docker", ["logs", proxy], { maxBuffer: 1 << 26 })).stderr.split("\n").filter((l) => l.includes('"level":"error"')).slice(-20).join("\n"));
+  if (proxy) console.log("Errors in the proxy log:\n" + (await run("docker", ["logs", proxy], { maxBuffer: 1 << 26 })).stderr.split("\n").filter((l) => l.includes('"level":"error"') || l.includes("http.log.error")).slice(-20).join("\n"));
 }
 if (process.env.KEEP) {
   console.log(`\nStill running: ${h.base}\ntoken ${h.token}\npid ${h.child.pid}\ndata ${h.dir}`);
