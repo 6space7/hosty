@@ -23,7 +23,7 @@ jobs:
       build: ${{ steps.plan.outputs.build }}
       publish: ${{ steps.plan.outputs.publish }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with: { fetch-depth: 0, ref: "${{ github.event.workflow_run.head_sha || github.sha }}" }
       - id: plan
         env: { EVENT: "${{ github.event_name }}", TAG: "${{ github.ref_name }}" }
@@ -86,9 +86,9 @@ jobs:
           - { arch: aarch64, runner: ubuntu-24.04-arm }
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with: { ref: "${{ needs.plan.outputs.sha }}" }
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with: { node-version: 24 }
       - run: npm ci && npm run build
         working-directory: web
@@ -98,7 +98,7 @@ jobs:
       - name: The binary knows which version it is
         run: test "$(target/release/hosty --version)" = "hosty ${{ needs.plan.outputs.version }}"
       - run: tar -czf hosty-linux-${{ matrix.arch }}.tar.gz -C target/release hosty
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: { name: "${{ matrix.arch }}", path: "hosty-linux-*.tar.gz" }
 
   publish:
@@ -112,9 +112,9 @@ jobs:
       BUILD: ${{ needs.plan.outputs.build }}
       SHA: ${{ needs.plan.outputs.sha }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with: { ref: "${{ needs.plan.outputs.sha }}" }
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v8
         with: { merge-multiple: true, path: dist }
       - run: cd dist && sha256sum *.tar.gz > SHA256SUMS && cp ../install.sh .
       # Lets anyone verify where a download was built: gh attestation verify <file> --repo Oddworks-Labs/hosty
