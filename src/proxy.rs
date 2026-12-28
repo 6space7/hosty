@@ -532,12 +532,79 @@ pub async fn check_domain(ctx: &Ctx, domain: &Domain) -> Result<Value> {
     };
     let (actual, expected) = tokio::join!(lookup(domain.host.clone()), lookup(server.host.clone()));
     let ok = actual.iter().any(|ip| expected.contains(ip));
-    Ok(json!({ "ok": ok, "resolved": actual, "expected": server.host, "checked_at": util::now() }))
+    let cloudflare = !ok && !actual.is_empty() && actual.iter().all(|ip| is_cloudflare(ip));
+    Ok(
+        json!({ "ok": ok, "cloudflare": cloudflare, "resolved": actual, "expected": server.host, "checked_at": util::now() }),
+    )
+}
+
+/// Whether an address belongs to Cloudflare's proxy, which hides where a record really points.
+/// The ranges are those of https://www.cloudflare.com/ips/.
+fn is_cloudflare(ip: &str) -> bool {
+    const V4: [([u8; 4], u32); 15] = [
+        ([173, 245, 48, 0], 20),
+        ([103, 21, 244, 0], 22),
+        ([103, 22, 200, 0], 22),
+        ([103, 31, 4, 0], 22),
+        ([141, 101, 64, 0], 18),
+        ([108, 162, 192, 0], 18),
+        ([190, 93, 240, 0], 20),
+        ([188, 114, 96, 0], 20),
+        ([197, 234, 240, 0], 22),
+        ([198, 41, 128, 0], 17),
+        ([162, 158, 0, 0], 15),
+        ([104, 16, 0, 0], 13),
+        ([104, 24, 0, 0], 14),
+        ([172, 64, 0, 0], 13),
+        ([131, 0, 72, 0], 22),
+    ];
+    const V6: [(u32, u32); 7] = [
+        (0x2400_cb00, 32),
+        (0x2606_4700, 32),
+        (0x2803_f800, 32),
+        (0x2405_b500, 32),
+        (0x2405_8100, 32),
+        (0x2a06_98c0, 29),
+        (0x2c0f_f248, 32),
+    ];
+    let within = |start: u32, net: u32, bits: u32| (start ^ net) >> (32 - bits) == 0;
+    match ip.parse() {
+        Ok(std::net::IpAddr::V4(a)) => V4
+            .iter()
+            .any(|(net, bits)| within(a.into(), u32::from_be_bytes(*net), *bits)),
+        Ok(std::net::IpAddr::V6(a)) => {
+            let start = (u128::from(a) >> 96) as u32;
+            V6.iter().any(|(net, bits)| within(start, *net, *bits))
+        }
+        Err(_) => false,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cloudflare_addresses() {
+        for ip in [
+            "104.21.52.164",
+            "172.67.201.84",
+            "2606:4700:3032::ac43:c954",
+            "2a06:98c7::1",
+        ] {
+            assert!(is_cloudflare(ip), "{ip}");
+        }
+        for ip in [
+            "185.176.228.124",
+            "104.28.0.1",
+            "172.72.0.1",
+            "2606:4701::1",
+            "2a06:98c8::1",
+            "",
+        ] {
+            assert!(!is_cloudflare(ip), "{ip}");
+        }
+    }
 
     #[test]
     fn routes_become_files() {

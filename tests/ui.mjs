@@ -124,6 +124,16 @@ try {
     await field("Domain").fill("shop.test.example");
     await button("Add domain", page.getByRole("dialog")).click();
     await page.getByText("It does not resolve yet.").waitFor();
+    await button("Check again").click();
+    await button("Checking").waitFor();
+    await page.getByRole("status").getByText("still does not resolve").waitFor();
+    await button("Check again").waitFor();
+    // Behind Cloudflare's proxy the record may well be right, so there is nothing to warn about.
+    await page.route("**/domains/*/check", (r) => r.fulfill({ json: { ok: false, cloudflare: true, resolved: ["104.21.52.164"], expected: "203.0.113.10" } }));
+    await button("Check again").click();
+    await page.getByText("Through Cloudflare", { exact: true }).waitFor();
+    await audit("domain behind Cloudflare");
+    await page.unroute("**/domains/*/check");
     await audit("unresolved domain");
   });
 

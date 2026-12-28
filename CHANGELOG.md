@@ -2,6 +2,11 @@
 
 What changed for people who run Hosty. Every release is on the [releases page](https://github.com/Oddworks-Labs/hosty/releases) with its downloads.
 
+## 0.1.5 (2026-12-28)
+
+- Checking a domain again shows that it is working and says what it found.
+- A domain behind Cloudflare's proxy no longer gets a warning to create a record that may already be right. It says what to check in Cloudflare instead.
+
 ## 0.1.4 (2026-12-28)
 
 - Hosty moved to [Oddworks-Labs/hosty](https://github.com/Oddworks-Labs/hosty). Servers on older versions find their updates through the old address.

@@ -1,4 +1,4 @@
-import { Archive, Download, Ellipsis, GitPullRequest, Globe, HardDrive, Pencil, Play, Plus, RefreshCw, RotateCcw, Square, Trash2 } from "lucide-react";
+import { Archive, Download, Ellipsis, GitPullRequest, Globe, HardDrive, LoaderCircle, Pencil, Play, Plus, RefreshCw, RotateCcw, Square, Trash2 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Link, Outlet, useLocation, useNavigate, useOutletContext, useParams } from "react-router";
 import { api, useAction, useApi, useCan, type Backup, type Config, type Deployment, type Destination, type Domain, type Engine, type Preview, type Service } from "../lib/api";
@@ -6,6 +6,7 @@ import { bytes } from "../lib/format";
 import { useLook } from "../lib/look";
 import { Badge, Button, Confirm, CopyButton, Dialog, Empty, Facet, Facts, Field, Form, IconButton, Input, List, Loading, Menu, MenuItem, Notice, Page, Section, Select, serviceState, Status, StatusBadge, Tabs, Textarea, Time, Toggle } from "../ui";
 import { clock, LogView, message, plain, useLogStream } from "../ui/logs";
+import { toast } from "../ui/toast";
 import { BuildFields, LimitFields, RuntimeFields } from "./config";
 import { Glance, MetricsView } from "./metrics";
 import { Command } from "./new-service";
@@ -190,14 +191,24 @@ export function Domains() {
 
 function DomainRow({ d, onEdit }: { d: Domain; onEdit: () => void }) {
   const can = useCan();
-  const check = useApi<{ ok: boolean; resolved: string[]; expected: string }>(d.generated ? null : `/domains/${d.id}/check`, { staleTime: 60_000 });
+  const check = useApi<{ ok: boolean; cloudflare: boolean; resolved: string[]; expected: string }>(d.generated ? null : `/domains/${d.id}/check`, { staleTime: 60_000 });
+  const [checking, setChecking] = useState(false);
+  const again = async () => {
+    setChecking(true);
+    // A lookup often takes no time at all; the pause makes it visible that one took place.
+    const [now] = await Promise.all([check.refetch(), new Promise((done) => setTimeout(done, 700))]);
+    setChecking(false);
+    if (now.error) toast(now.error.message, "bad");
+    else if (now.data?.ok) toast(`${d.host} points to this server`);
+    else toast(now.data?.cloudflare ? `${d.host} still goes through Cloudflare` : now.data?.resolved.length ? `${d.host} still points somewhere else` : `${d.host} still does not resolve`, "bad");
+  };
   const remove = useAction(() => api("DELETE", `/domains/${d.id}`), `${d.host} removed`);
   return (
     <li className="px-4 py-3">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <Visit url={`${d.tls === "off" ? "http" : "https"}://${d.host}`} className="font-medium" />
         {d.generated && <Badge>Generated</Badge>}{d.tls === "off" && <Badge tone="warn">HTTP only</Badge>}{d.tls === "internal" && <Badge>Self-signed</Badge>}
-        {check.data?.ok && <Badge tone="ok">DNS ready</Badge>}
+        {check.data?.ok && <Badge tone="ok">DNS ready</Badge>}{check.data?.cloudflare && <Badge>Through Cloudflare</Badge>}
         <span className="flex-1" />
         {can.write && <span className="flex">
           <IconButton label={`Edit ${d.host}`} icon={Pencil} onClick={onEdit} />
@@ -207,9 +218,10 @@ function DomainRow({ d, onEdit }: { d: Domain; onEdit: () => void }) {
       {d.redirect_to && <p className="text-sm text-muted">Redirects to {d.redirect_to}</p>}
       {d.target_service && <p className="text-sm text-muted">Served by {d.target_service}{d.target_port && ` on port ${d.target_port}`}</p>}
       {check.data && !check.data.ok && (
-        <div className="mt-2"><Notice tone="warn">
-          <p>Create an A record for <strong className="font-semibold">{d.host}</strong> pointing to <code className="font-mono">{check.data.expected}</code>.</p>
-          <p className="mt-0.5 flex flex-wrap items-center gap-x-3 text-sm">{check.data.resolved.length ? `It points to ${check.data.resolved.join(", ")} now.` : "It does not resolve yet."}<button className="font-medium underline" onClick={() => check.refetch()}>Check again</button></p>
+        <div className="mt-2"><Notice tone={check.data.cloudflare ? "idle" : "warn"}>
+          {check.data.cloudflare ? <p>Cloudflare's proxy hides where this record points. In Cloudflare, make sure it points to <code className="font-mono">{check.data.expected}</code> and that the SSL/TLS mode is Full.</p>
+          : <p>Create an A record for <strong className="font-semibold">{d.host}</strong> pointing to <code className="font-mono">{check.data.expected}</code>.</p>}
+          <p className="mt-0.5 flex flex-wrap items-center gap-x-3 text-sm">{check.data.cloudflare ? null : check.data.resolved.length ? `It points to ${check.data.resolved.join(", ")} now.` : "It does not resolve yet."}<button type="button" disabled={checking} aria-busy={checking || undefined} className="inline-flex items-center gap-1.5 font-medium underline disabled:no-underline" onClick={again}>{checking && <LoaderCircle size={14} className="animate-spin" />}{checking ? "Checking" : "Check again"}</button></p>
         </Notice></div>
       )}
     </li>
