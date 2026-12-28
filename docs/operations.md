@@ -17,7 +17,7 @@ Ports 80 and 443 must be free and reachable. Port 8787 serves the dashboard unti
 
 ## Connecting GitHub
 
-Under Settings, Git, choose **Connect GitHub**. GitHub asks you to name a new App, then to pick the repositories it may read. The App belongs to your account or organization, and its key is stored encrypted on your server and nowhere else.
+Under Settings, Git accounts, choose **Connect GitHub**. GitHub asks you to name a new App, then to pick the repositories it may read. The App belongs to your account or organization, and its key is stored encrypted on your server and nowhere else.
 
 GitHub has to reach Hosty to report pushes, so set a dashboard domain first. When you change that domain, Hosty updates the App. Removing the connection in Hosty uninstalls the App. The App's registration stays on GitHub until you delete it there.
 
