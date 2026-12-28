@@ -1,6 +1,6 @@
 //! Secrets at rest (XChaCha20-Poly1305), token hashing and password hashing.
 use anyhow::{anyhow, bail, Context, Result};
-use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
+use argon2::password_hash::{phc::PasswordHash, PasswordHasher, PasswordVerifier};
 use base64::{engine::general_purpose::STANDARD_NO_PAD as B64, Engine};
 use chacha20poly1305::{aead::Aead, KeyInit, XChaCha20Poly1305, XNonce};
 use hmac::{Hmac, Mac};
@@ -42,7 +42,7 @@ impl Vault {
         let mut out = nonce.to_vec();
         out.extend(
             self.0
-                .encrypt(XNonce::from_slice(&nonce), plain.as_bytes())
+                .encrypt(&XNonce::from(nonce), plain.as_bytes())
                 .expect("in-memory encryption"),
         );
         B64.encode(out)
@@ -53,9 +53,10 @@ impl Vault {
         if raw.len() < 24 {
             bail!("malformed secret");
         }
+        let nonce = XNonce::try_from(&raw[..24]).expect("length checked");
         let plain = self
             .0
-            .decrypt(XNonce::from_slice(&raw[..24]), &raw[24..])
+            .decrypt(&nonce, &raw[24..])
             .map_err(|_| anyhow!("could not decrypt a stored secret; was master.key replaced?"))?;
         Ok(String::from_utf8(plain)?)
     }
@@ -66,7 +67,7 @@ pub fn sha256_hex(data: impl AsRef<[u8]>) -> String {
 }
 
 pub fn hmac_sha256(key: &[u8], data: &[u8]) -> Vec<u8> {
-    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(key).expect("hmac accepts any key length");
+    let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("hmac accepts any key length");
     mac.update(data);
     mac.finalize().into_bytes().to_vec()
 }
@@ -77,11 +78,9 @@ pub fn constant_eq(a: &[u8], b: &[u8]) -> bool {
 }
 
 pub fn hash_password(password: &str) -> Result<String> {
-    let mut salt = [0u8; 16];
-    getrandom::fill(&mut salt).map_err(|e| anyhow!("no system randomness: {e}"))?;
-    let salt = SaltString::encode_b64(&salt).map_err(|e| anyhow!("{e}"))?;
+    // A random salt comes from the system with every call.
     Ok(argon2::Argon2::default()
-        .hash_password(password.as_bytes(), &salt)
+        .hash_password(password.as_bytes())
         .map_err(|e| anyhow!("{e}"))?
         .to_string())
 }

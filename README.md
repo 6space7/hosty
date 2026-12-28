@@ -64,13 +64,12 @@ Measured on x86_64 with `node tests/bench.mjs`. This is the Hosty process itself
 | | Hosty | Coolify | Dokploy | CapRover |
 |---|---|---|---|---|
 | Written in | Rust | PHP | TypeScript | TypeScript |
-| Needs besides Docker | nothing | PostgreSQL, Redis | PostgreSQL, Redis | Docker Swarm |
-| Recommended memory for the platform | under 50 MB used | 2 GB | 2 GB | 1 GB |
+| Runs besides Docker | nothing | PostgreSQL, Redis | PostgreSQL, Redis, Docker Swarm | Docker Swarm |
+| Memory | Hosty itself uses about 8 MB | asks for a 2 GB server | asks for a 2 GB server | not stated |
 | Releases without downtime | yes | yes | yes | yes |
 | Preview deployments | yes | yes | yes | no |
-| MCP server built in | yes | no | no | no |
 
-The other projects are older and do things Hosty does not do yet; the [roadmap](docs/roadmap.md) lists what is missing. Figures for them come from their own documentation at the time of writing. Corrections are welcome.
+The other projects are older and do things Hosty does not do yet; the [roadmap](docs/roadmap.md) lists what is missing. Figures for them come from their own documentation in December 2026. Corrections are welcome.
 
 ## Documentation
 
