@@ -70,7 +70,7 @@ jobs:
         run: |
           for from in download/v0.1.0 latest/download; do
             mkdir -p "/tmp/old/$from"
-            curl -fsSL --retry 3 "https://github.com/6space7/hosty/releases/$from/hosty-linux-x86_64.tar.gz" | tar -xz -C "/tmp/old/$from"
+            curl -fsSL --retry 3 "https://github.com/Oddworks-Labs/hosty/releases/$from/hosty-linux-x86_64.tar.gz" | tar -xz -C "/tmp/old/$from"
           done
       - run: node tests/e2e/upgrade.mjs /tmp/old/download/v0.1.0/hosty
       - run: node tests/e2e/upgrade.mjs /tmp/old/latest/download/hosty

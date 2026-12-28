@@ -7,7 +7,7 @@
 //! version=0.2.0
 //! tag=v0.2.0
 //! build=214
-//! notes=https://github.com/6space7/hosty/releases/tag/v0.2.0
+//! notes=https://github.com/Oddworks-Labs/hosty/releases/tag/v0.2.0
 //! ```
 //!
 //! Hosty runs without the rights to replace itself. It only writes the name of the channel into

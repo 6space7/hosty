@@ -11,7 +11,7 @@ Hosty is a single binary written in Rust, with the dashboard built in. It keeps 
 On a Linux server with systemd (x86_64 or arm64), with ports 80 and 443 free:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/6space7/hosty/main/install.sh | sudo sh
+curl -fsSL https://raw.githubusercontent.com/Oddworks-Labs/hosty/main/install.sh | sudo sh
 ```
 
 The installer adds Docker if it is missing, starts Hosty as a service, and prints a link for creating your account. Later versions are installed from the dashboard, under Settings → Updates.

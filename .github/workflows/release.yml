@@ -117,7 +117,7 @@ jobs:
       - uses: actions/download-artifact@v5
         with: { merge-multiple: true, path: dist }
       - run: cd dist && sha256sum *.tar.gz > SHA256SUMS && cp ../install.sh .
-      # Lets anyone verify where a download was built: gh attestation verify <file> --repo 6space7/hosty
+      # Lets anyone verify where a download was built: gh attestation verify <file> --repo Oddworks-Labs/hosty
       - uses: actions/attest-build-provenance@v4
         with: { subject-path: "dist/*.tar.gz" }
       - name: Publish the release

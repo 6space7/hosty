@@ -15,7 +15,7 @@ const CHANNELS: Record<string, [name: string, text: string]> = {
   beta: ["Beta", "Candidates for the next release, a little earlier and a little less tested."],
   edge: ["Edge", "Built from the newest code every time its tests pass. For trying things out."],
 };
-const INSTALL = "curl -fsSL https://raw.githubusercontent.com/6space7/hosty/main/install.sh | sudo sh";
+const INSTALL = "curl -fsSL https://raw.githubusercontent.com/Oddworks-Labs/hosty/main/install.sh | sudo sh";
 
 export function Updates() {
   // While an update runs, Hosty restarts: keep asking, and expect a few answers to be missing.

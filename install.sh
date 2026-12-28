@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs or upgrades Hosty on a Linux server.
 #
-#   curl -fsSL https://raw.githubusercontent.com/6space7/hosty/main/install.sh | sudo sh
+#   curl -fsSL https://raw.githubusercontent.com/Oddworks-Labs/hosty/main/install.sh | sudo sh
 #
 # Options (environment variables):
 #   HOSTY_CHANNEL=beta     follow another release channel: stable (default), beta or edge
@@ -14,7 +14,7 @@
 # it leaves a request in its data directory, and a systemd unit runs this script with --update.
 set -eu
 
-REPO=${HOSTY_REPO:-6space7/hosty}
+REPO=${HOSTY_REPO:-Oddworks-Labs/hosty}
 # Where the channels and the releases are published. Hosty reads the first one too.
 CHANNELS=${HOSTY_UPDATE_URL:-https://raw.githubusercontent.com/$REPO/channels}
 RELEASES=${HOSTY_RELEASES_URL:-https://github.com/$REPO/releases/download}

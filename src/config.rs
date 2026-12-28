@@ -41,7 +41,7 @@ pub struct Config {
     #[arg(
         long,
         env = "HOSTY_UPDATE_URL",
-        default_value = "https://raw.githubusercontent.com/6space7/hosty/channels"
+        default_value = "https://raw.githubusercontent.com/Oddworks-Labs/hosty/channels"
     )]
     pub update_url: Option<String>,
 }

@@ -16,7 +16,7 @@ Which release a channel offers is written in a small file per channel on the `ch
 version=0.2.0
 tag=v0.2.0
 build=214
-notes=https://github.com/6space7/hosty/releases/tag/v0.2.0
+notes=https://github.com/Oddworks-Labs/hosty/releases/tag/v0.2.0
 ```
 
 `build` is the number of commits the release was built from. It puts all builds in one order, across channels, and Hosty only ever offers a build with a higher number than its own. That is why switching channels cannot install something older. A channel also offers what a calmer channel has when that is newer: a stable release reaches beta and edge servers too.
