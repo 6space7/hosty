@@ -654,7 +654,8 @@ export const cli = async (h) => {
   const out = await hosty("up", "--project", "From CLI", "--name", "site");
   check(out.includes("Ready: http"), out);
   const url = new URL(out.match(/Ready: (\S+)/)[1]);
-  equal((await web(url.host)).body, "up-1", "deployed directory");
+  // Suites next to this one add domains, and a request can fail while the proxy reloads (see the roadmap).
+  await until("the deployed directory", async () => (await web(url.host)).body === "up-1", 5);
   const s = (await h.get("/services")).find((x) => x.name === "site" && x.project.name === "From CLI");
   const [c] = await containersOf(s);
   check(!(await docker("exec", c, "ls", "/app")).includes("secret.txt"), "ignored files are not uploaded");
