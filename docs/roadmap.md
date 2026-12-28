@@ -1,13 +1,41 @@
 # Roadmap
 
-What Hosty does not do yet, roughly in the order it seems useful. Issues and discussion are welcome before you start on one.
+Where Hosty is going. The order within a section is the order we expect to work in, but none of it is a promise or a date. If you want to help with an item, open an issue or a discussion first so the work is not done twice. What has shipped is in the [changelog](../CHANGELOG.md).
 
+## Now
+
+Being worked on, or next in line.
+
+- **A security review of Hosty itself**: backups, scheduled commands, uploads and the SSH connection to other servers, where a mistake would hand someone the server.
+- **More service templates** ([#7](https://github.com/Oddworks-Labs/hosty/issues/7)). There are 14 today.
+- **Usage alerts**: a notification when a disk is nearly full or a service stays close to its memory limit.
+- **Smaller images for Next.js** by building in standalone mode.
+
+## Next
+
+Planned, not started.
+
+- **Password protection** for a domain, for previews and staging sites.
+- **Environments**: staging and production copies of a project, each with its own variables.
+- **Gitea and Bitbucket** as sources, beside GitHub and GitLab.
+- **More backup destinations**: SFTP and WebDAV, beside S3.
+- **Single sign-on** with OIDC ([#9](https://github.com/Oddworks-Labs/hosty/issues/9)).
 - **Build servers**, so small servers never build.
-- **Single sign-on.**
-- **Databases in previews**: a preview gets its own variables, but not its own copy of a database.
+- **Databases in previews** ([#10](https://github.com/Oddworks-Labs/hosty/issues/10)): a preview gets its own variables, but not its own copy of a database.
+
+## Later
+
+Wanted, with open questions.
+
+- **Moving a project** between Hosty installations.
 - **Point-in-time recovery** for PostgreSQL.
 - **Replicas on several servers** with a private network between them.
 - **A hosted control plane** for people who want to bring only servers.
+
+## Not planned
+
+- **Kubernetes or Docker Swarm.** Hosty talks to Docker directly, and stays small because of it.
+- **Paid editions.** Everything in this repository is Apache 2.0.
 
 ## Known limits
 
