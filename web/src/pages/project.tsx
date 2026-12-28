@@ -33,18 +33,17 @@ export function originOf(s: Service) {
   return s.config.template ? "Template" : src.type === "git" ? src.repo ?? src.url.replace(/^https?:\/\/|\.git$/g, "") : src.type === "image" ? src.image : src.type === "upload" ? "Uploaded" : "Compose file";
 }
 
-/** `onPick` selects the row instead of opening the service; a new tab or a double click still opens it. */
+/** A click opens the service. With `onPick`, pointing at the row or reaching it by keyboard shows it beside the list first. */
 export function ServiceRow({ s, picked, onPick }: { s: Service; picked?: boolean; onPick?: () => void }) {
   const { style } = useLook();
-  const go = useNavigate();
   const state = serviceState(s);
   const running = s.usage && s.health.state !== "stopped";
   const ledger = style === "ledger";
   return (
-    <li onDoubleClick={() => go(`/s/${s.id}`)} className={cx("relative grid items-center gap-x-4 transition-colors duration-200", ledger ? "min-h-18 grid-cols-[2rem_minmax(0,1fr)_auto] py-2 hover:bg-hover md:grid-cols-[2rem_minmax(0,1fr)_7.5rem_4rem_5rem]" : "min-h-15 grid-cols-[1.5rem_minmax(0,1fr)_auto] px-4.5 py-2 md:grid-cols-[1.5rem_minmax(0,1fr)_7rem_5.75rem_4.5rem]", !ledger && (picked ? "is-on" : "hover:bg-hover"))}>
+    <li onMouseEnter={onPick} className={cx("relative grid items-center gap-x-4 transition-colors duration-200", ledger ? "min-h-18 grid-cols-[2rem_minmax(0,1fr)_auto] py-2 hover:bg-hover md:grid-cols-[2rem_minmax(0,1fr)_7.5rem_4rem_5rem]" : "min-h-15 grid-cols-[1.5rem_minmax(0,1fr)_auto] px-4.5 py-2 md:grid-cols-[1.5rem_minmax(0,1fr)_7rem_5.75rem_4.5rem]", !ledger && (picked ? "is-on" : "hover:bg-hover"))}>
       <ServiceIcon s={s} size={ledger ? 26 : 21} />
       <div className="min-w-0">
-        <Link to={`/s/${s.id}`} aria-current={picked || undefined} onClick={(e) => { if (onPick && !e.metaKey && !e.ctrlKey && !e.shiftKey) { e.preventDefault(); onPick(); } }} className={cx("block truncate font-medium after:absolute after:inset-0", ledger && "text-xl tracking-[-0.02em]")}>{s.name}</Link>
+        <Link to={`/s/${s.id}`} aria-current={picked || undefined} onFocus={onPick} className={cx("block truncate font-medium after:absolute after:inset-0", ledger && "text-xl tracking-[-0.02em]")}>{s.name}</Link>
         <div className="flex text-sm text-muted">{s.url ? <Visit url={s.url} className="relative z-1 hover:text-ink" /> : <span className="truncate">{originOf(s)}</span>}</div>
       </div>
       <Status state={state} />

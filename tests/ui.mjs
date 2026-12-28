@@ -261,7 +261,6 @@ try {
   await step("schedule a command", async () => {
     await page.goto(`${h.base}/p/shop`);
     await page.getByRole("main").getByRole("link", { name: "shop", exact: true }).click();
-    await page.getByLabel("Details").getByRole("link", { name: "shop", exact: true }).click();
     await link("Tasks", page.getByLabel("Sections")).click();
     await heading("Nothing is scheduled");
     await audit("no tasks");
@@ -310,11 +309,12 @@ try {
         }
       }
     }
-    // Modern shows the selected service beside the list and opens it from there.
+    // Modern shows the service under the pointer beside the list, and one click opens it.
     await page.goto(`${h.base}/p/shop`);
-    await page.getByRole("main").getByRole("link", { name: "shop", exact: true }).click();
+    await page.getByRole("main").getByRole("link", { name: "shop", exact: true }).hover();
     await page.waitForURL(/service=shop/);
-    await page.getByLabel("Details").getByRole("link", { name: "shop", exact: true }).click();
+    await page.getByLabel("Details").getByRole("link", { name: "shop", exact: true }).waitFor();
+    await page.getByRole("main").getByRole("link", { name: "shop", exact: true }).click();
     await page.waitForURL(/\/s\//);
   });
 
