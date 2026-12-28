@@ -17,11 +17,13 @@ const kindIcon: Record<Service["kind"], LucideIcon> = { app: Rocket, database: D
 
 type Place = [to: string, label: string, icon: LucideIcon];
 const places = (base: string): Place[] => [
-  [base, "Overview", LayoutGrid], [`${base}/deployments`, "Deployments", Rocket], [`${base}/logs`, "Logs", SquareTerminal], [`${base}/metrics`, "Metrics", LineChart],
-  [`${base}/domains`, "Domains", Globe], [`${base}/variables`, "Variables", KeyRound], [`${base}/settings`, "Settings", Settings],
+  [base, "Services", LayoutGrid], [`${base}/deployments`, "All deployments", Rocket], [`${base}/logs`, "All logs", SquareTerminal], [`${base}/metrics`, "All metrics", LineChart],
+  [`${base}/domains`, "All domains", Globe], [`${base}/variables`, "Shared variables", KeyRound], [`${base}/settings`, "Project settings", Settings],
 ];
+/** Where a project opens: on its only service, or on the list when there is a choice to make. */
+export const homeOf = (p: Project) => (p.services.length === 1 ? `/s/${p.services[0].id}` : `/p/${p.slug}`);
 /** The pages of a project, also shown as tabs where the sidebar lists services instead. */
-export const projectTabs = (slug: string) => places(`/p/${slug}`).map(([to, label], i) => ({ to, label, end: i === 0 }));
+export const projectTabs = (slug: string) => places(`/p/${slug}`).map(([to, label], i) => ({ to, label: i === 0 ? "Summary" : label, end: i === 0 }));
 const BOTTOM: Place[] = [["/activity", "Activity", Activity], ["/templates", "Templates", Boxes], ["/settings", "Settings", Settings]];
 
 interface NavProps { project?: Project; projects: Project[]; service?: Service; search: () => void }
@@ -43,7 +45,7 @@ function ProjectMenu({ projects, trigger }: { projects: Project[]; trigger: Reac
       <MenuItem icon={LayoutGrid} onSelect={() => go("/")}>All projects</MenuItem>
       {can.write && <MenuItem icon={Plus} onSelect={() => go("/new")}>New project</MenuItem>}
       {projects.length > 0 && <MenuSeparator />}
-      {projects.map((p) => <MenuItem key={p.id} onSelect={() => go(`/p/${p.slug}`)}><span className="max-w-56 truncate">{p.name}</span></MenuItem>)}
+      {projects.map((p) => <MenuItem key={p.id} onSelect={() => go(homeOf(p))}><span className="max-w-56 truncate">{p.name}</span></MenuItem>)}
     </Menu>
   );
 }
@@ -65,7 +67,7 @@ function Sidebar({ project, projects, service, search, services }: NavProps & { 
         {!project ? <>
           <nav aria-label="Projects" className="flex flex-col gap-0.5"><Item to="/" end icon={LayoutGrid}>Projects</Item>
             {projects.length > 0 && <Heading>Open a project</Heading>}
-            {projects.map((p) => <Item key={p.id} to={`/p/${p.slug}`}><span className="truncate">{p.name}</span></Item>)}</nav>
+            {projects.map((p) => <Item key={p.id} to={homeOf(p)}><span className="truncate">{p.name}</span></Item>)}</nav>
         </> : services ? <ServiceNav project={project} service={service} />
           : <nav aria-label="Project" className="flex flex-col gap-0.5">{places(`/p/${project.slug}`).map(([to, label, icon], i) => <Item key={to} to={to} end={i === 0} icon={icon} active={i === 0 && service && !pathname.startsWith("/d/") ? true : i === 1 && pathname.startsWith("/d/") ? true : undefined}>{label}</Item>)}</nav>}
         <div className="mt-auto pt-2">
@@ -183,7 +185,7 @@ function Palette({ open, onOpenChange }: { open: boolean; onOpenChange: (o: bool
   const hits = useMemo(() => {
     const all: Hit[] = [
       ...(projects ?? []).flatMap((p) => [
-        { label: p.name, hint: "Project", to: `/p/${p.slug}`, icon: LayoutGrid },
+        { label: p.name, hint: "Project", to: homeOf(p), icon: LayoutGrid },
         ...p.services.flatMap((s) => [
           { label: s.name, hint: p.name, to: `/s/${s.id}`, icon: kindIcon[s.kind] },
           { label: `${s.name} logs`, hint: p.name, to: `/s/${s.id}/logs`, icon: SquareTerminal },

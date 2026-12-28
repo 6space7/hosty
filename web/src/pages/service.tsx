@@ -63,7 +63,7 @@ export function ServiceLayout() {
     ["/logs", "Logs"], ["/metrics", "Metrics"], ["/backups", "Backups"], ["/tasks", "Tasks"], ["/settings", "Settings"],
   ];
   return (
-    <Page up={[[`/p/${s.project.slug}`, s.project.name]]}
+    <Page up={[["/", "Projects"], [`/p/${s.project.slug}`, s.project.name]]}
       aside={overview && <ServiceFacts s={s} />}
       title={s.name} badges={state !== "running" && <StatusBadge state={state} />}
       description={s.url ? <Visit url={s.url} className="text-accent" /> : <span className="data">{s.kind === "database" ? s.slug : s.server_name}</span>}
@@ -216,20 +216,23 @@ function DomainRow({ d, onEdit }: { d: Domain; onEdit: () => void }) {
   );
 }
 
-function DomainDialog({ s, d, onClose }: { s: Service; d: Domain | null; onClose: () => void }) {
+/** Adds or changes a domain. With `choose`, the service that answers it is picked first. */
+export function DomainDialog({ s: first, d, onClose, choose }: { s: Service; d: Domain | null; onClose: (added?: Service) => void; choose?: Service[] }) {
+  const [s, setS] = useState(first);
   const [host, setHost] = useState("");
   const [tls, setTls] = useState<string>(d?.tls ?? "auto");
   const [redirect, setRedirect] = useState(d?.redirect_to ?? "");
-  const known = d ?? s.domains.find((x) => x.target_service);
+  const known = d ?? s.domains?.find((x) => x.target_service);
   const [service, setService] = useState(known?.target_service ?? "");
   const [port, setPort] = useState(String(known?.target_port ?? ""));
   const save = useAction(() => {
     const body = { tls, redirect_to: redirect, target_service: service || undefined, target_port: port ? Number(port) : undefined };
     return d ? api("PATCH", `/domains/${d.id}`, body) : api("POST", `/services/${s.id}/domains`, { ...body, host });
-  }, onClose);
+  }, () => onClose(s));
   return (
-    <Dialog open onOpenChange={onClose} title={d ? d.host : "Add domain"}>
+    <Dialog open onOpenChange={() => onClose()} title={d ? d.host : "Add domain"}>
       <form className="space-y-5" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
+        {choose && choose.length > 1 && <Field label="Service" hint="The service that answers this domain.">{(id) => <Select id={id} value={s.id} onChange={(e) => setS(choose.find((x) => x.id === e.target.value) ?? s)}>{choose.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</Select>}</Field>}
         {!d && <Field label="Domain">{(id) => <Input id={id} autoFocus required placeholder="app.example.com" value={host} onChange={(e) => setHost(e.target.value)} />}</Field>}
         {s.kind === "compose" && <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Container" hint="Name in the Compose file">{(id) => <Input id={id} required value={service} onChange={(e) => setService(e.target.value)} />}</Field>
@@ -237,7 +240,7 @@ function DomainDialog({ s, d, onClose }: { s: Service; d: Domain | null; onClose
         </div>}
         <Field label="HTTPS">{(id) => <Select id={id} value={tls} onChange={(e) => setTls(e.target.value)}><option value="auto">Automatic certificate</option><option value="internal">Self-signed certificate</option><option value="off">HTTP only</option></Select>}</Field>
         <Field label="Redirect to" hint="Optional. Sends visitors to another address instead.">{(id) => <Input id={id} placeholder="example.com" value={redirect} onChange={(e) => setRedirect(e.target.value)} />}</Field>
-        <div className="flex justify-end gap-2"><Button onClick={onClose}>Cancel</Button><Button type="submit" variant="primary" busy={save.isPending}>{d ? "Save" : "Add domain"}</Button></div>
+        <div className="flex justify-end gap-2"><Button onClick={() => onClose()}>Cancel</Button><Button type="submit" variant="primary" busy={save.isPending}>{d ? "Save" : "Add domain"}</Button></div>
       </form>
     </Dialog>
   );

@@ -127,6 +127,22 @@ try {
     await audit("unresolved domain");
   });
 
+  await step("a project with one service opens on it, and takes domains too", async () => {
+    await page.goto(h.base);
+    await page.getByRole("main").getByRole("link", { name: "Shop", exact: true }).click();
+    await page.waitForURL(/\/s\/[^/]+$/);
+    await link("Shop", page.getByLabel("Breadcrumb")).click();
+    await heading("Shop");
+    await link("All domains").click();
+    await heading("All domains");
+    await button("Add domain").click();
+    await field("Domain").fill("www.test.example");
+    await button("Add domain", page.getByRole("dialog")).click();
+    await page.waitForURL(/\/s\/[^/]+\/domains$/);
+    await page.getByText("www.test.example").first().waitFor();
+    await audit("domain added from the project");
+  });
+
   await step("release a second version and roll back", async () => {
     f.commit("acme/shop", dockerApp("two"), "Second version");
     await button("Deploy").click();
@@ -236,7 +252,7 @@ try {
     await field("Address").fill(`${f.url}/nowhere`);
     await button("Add channel").click();
     await button("Send test").click();
-    await page.getByRole("status").filter({ hasText: "Answered 401" }).waitFor();
+    await page.getByRole("main").getByRole("status").filter({ hasText: "Answered 401" }).waitFor();
     await page.getByText("Events", { exact: true }).click();
     await page.getByRole("switch", { name: "A deployment succeeded" }).first().click();
     await audit("a channel with an error");

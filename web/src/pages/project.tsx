@@ -11,11 +11,13 @@ import { ServiceIcon } from "../ui/brand";
 import { Glide } from "../ui/motion";
 import { CpuSpark, Glance, MetricsView, percent, Trio } from "./metrics";
 import { RuntimeLogs } from "./runtime-logs";
-import { ServiceActions, useServiceLog } from "./service";
+import { DomainDialog, ServiceActions, useServiceLog } from "./service";
 import { DeploymentList, Releases, Visit } from "./shared";
 import { VariableList } from "./variables";
 
 export const useProject = () => useOutletContext<Project>();
+/** The way back up from a page that covers the whole project. */
+const above = (p: Project): [string, string][] => [["/", "Projects"], [`/p/${p.slug}`, p.name]];
 
 export function ProjectLayout() {
   const { data, error } = useApi<Project>(`/projects/${useParams().project}`);
@@ -113,7 +115,7 @@ export function Overview() {
   const list = <div className="relative isolate mb-7 overflow-hidden rounded-xl in-data-[style=ledger]:rounded-none"><Glide className="bg-sunken" /><List>{services.map((s) => <ServiceRow key={s.id} s={s} picked={selects && s === picked} onPick={selects ? () => setParams({ service: s.slug }, { replace: true, preventScrollReset: true }) : undefined} />)}</List></div>;
   const recent = <Section title={<Link to="deployments" className="hover:underline">Deployments</Link>} actions={<Link to="deployments" className="text-muted hover:text-ink">See all</Link>}><DeploymentList items={deployments?.slice(0, 6)} showService plain /></Section>;
   return (
-    <Page title={p.name} description={style === "ledger" && services.length > 0 ? health(services) : p.description} actions={services.length > 0 && add}
+    <Page up={[["/", "Projects"]]} title={p.name} description={style === "ledger" && services.length > 0 ? health(services) : p.description} actions={services.length > 0 && add}
       aside={style === "ledger" && !!deployments?.length && <Releases items={deployments.slice(0, 7)} />}>
       {p.deleting && <div className="mb-6"><Notice tone="warn">This project is being deleted.</Notice></div>}
       {services.length === 0 ? <Empty icon={Boxes} title="Nothing here yet" action={add}>Add an application from a repository, a database or a ready-made service.</Empty>
@@ -127,16 +129,24 @@ export function Overview() {
 
 export function Deployments() {
   const { data } = useApi<Deployment[]>(`/projects/${useProject().id}/deployments`);
-  return <Page title="Deployments">{data ? <DeploymentList items={data} showService /> : <Loading />}</Page>;
+  const p = useProject();
+  return <Page up={above(p)} title="All deployments" description="Every service of this project.">{data ? <DeploymentList items={data} showService /> : <Loading />}</Page>;
 }
 
 export function Domains() {
   const p = useProject();
   const { data } = useApi<Domain[]>(`/projects/${p.id}/domains`);
+  const can = useCan();
+  const navigate = useNavigate();
+  const [adding, setAdding] = useState(false);
   if (!data) return <Loading />;
+  const apps = p.services.filter((s) => s.kind !== "database");
+  const add = can.write && apps.length > 0 && <Button variant={data.length ? "secondary" : "primary"} icon={Plus} onClick={() => setAdding(true)}>Add domain</Button>;
   return (
-    <Page title="Domains" description="Add a domain on the service that should answer it.">
-      {data.length === 0 ? <Empty icon={Globe} title="No domains">Applications get an address with their first deployment.</Empty> : (
+    <Page up={above(p)} title="All domains" description="Your own domains and the addresses Hosty generated. Certificates are issued and renewed automatically." actions={data.length > 0 && add}>
+      {/* The service's page shows which DNS record the new domain needs. */}
+      {adding && <DomainDialog s={apps[0]} d={null} choose={apps} onClose={(s) => { setAdding(false); if (s) navigate(`/s/${s.id}/domains`); }} />}
+      {data.length === 0 ? <Empty icon={Globe} title="No domains" action={add}>{apps.length ? "Point a domain at this server to reach a service." : "Applications get an address with their first deployment."}</Empty> : (
         <List>{data.map((d) => (
           <li key={d.id} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 px-4 py-3">
             <Visit url={`${d.tls === "off" ? "http" : "https"}://${d.host}`} className="font-medium" />
@@ -151,7 +161,7 @@ export function Domains() {
 export function Variables() {
   const p = useProject();
   return (
-    <Page title="Variables">
+    <Page up={above(p)} title="Shared variables">
       <VariableList path={`/projects/${p.id}/variables`} title="Shared by this project" empty="Values that several services need belong here."
         description={<>Every application gets these. A service's own variable with the same name wins. Refer to one elsewhere with <code className="data">{"${{shared.NAME}}"}</code>.</>} />
       {p.services.length > 0 && <Section title="By service"><List>{p.services.map((s) => <li key={s.id}><Link to={`/s/${s.id}/variables`} className="flex justify-between px-4 py-2.5 hover:bg-hover">{s.name}<span className="text-muted">Variables</span></Link></li>)}</List></Section>}
@@ -169,8 +179,9 @@ function usePicked(p: Project) {
 }
 
 export function Logs() {
-  const { s, select } = usePicked(useProject());
-  return <Page title="Logs" description={s && <Link to={`/s/${s.id}`} className="hover:text-ink hover:underline">{s.name}</Link>} actions={select}>{s ? <RuntimeLogs key={s.id} serviceId={s.id} /> : <Empty icon={ScrollText} title="No services">Logs appear once something runs.</Empty>}</Page>;
+  const p = useProject();
+  const { s, select } = usePicked(p);
+  return <Page up={above(p)} title="All logs" description={s && <Link to={`/s/${s.id}`} className="hover:text-ink hover:underline">{s.name}</Link>} actions={select}>{s ? <RuntimeLogs key={s.id} serviceId={s.id} /> : <Empty icon={ScrollText} title="No services">Logs appear once something runs.</Empty>}</Page>;
 }
 
 export function Metrics() {
@@ -178,7 +189,7 @@ export function Metrics() {
   const { s, select } = usePicked(p);
   const running = p.services.filter((x) => x.usage && x.health.state !== "stopped");
   return (
-    <Page title="Metrics">
+    <Page up={above(p)} title="All metrics">
       {running.length > 0 && (
         <Section title="Right now">
           <div className="pane overflow-x-auto">
@@ -205,9 +216,9 @@ export function Settings() {
   const [team, setTeam] = useState(p.team_id ?? "");
   const save = useAction(() => api("PATCH", `/projects/${p.id}`, { name, description, ...(can.admin && { team_id: team }) }), "Project saved");
   const remove = useAction(() => api("DELETE", `/projects/${p.id}`), () => go("/"));
-  if (!can.write) return <Page title="Settings"><Notice tone="idle">Your role can view this project but not change it.</Notice></Page>;
+  if (!can.write) return <Page up={above(p)} title="Project settings"><Notice tone="idle">Your role can view this project but not change it.</Notice></Page>;
   return (
-    <Page title="Settings">
+    <Page up={above(p)} title="Project settings">
       <div className="max-w-3xl">
         <Form onSubmit={() => save.mutate()} busy={save.isPending} disabled={!name.trim()}>
           <Field label="Name">{(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} />}</Field>

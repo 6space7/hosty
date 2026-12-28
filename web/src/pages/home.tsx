@@ -1,4 +1,5 @@
 import { TeamField } from "./teams";
+import { homeOf } from "../shell";
 import { FolderPlus, Plus } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router";
@@ -18,7 +19,7 @@ function ProjectItem({ p, row }: { p: Project; row?: boolean }) {
   const live = p.services.filter((s) => s.usage && s.health.state !== "stopped");
   const troubled = p.services.find((s) => inTrouble(s));
   const state = troubled ? <span className="text-warn">{troubled.name}: {stateLabel(serviceState(troubled)).toLowerCase()}</span> : live.length ? "All running" : p.services.length ? "Not running" : "Empty";
-  const name = <Link to={`/p/${p.slug}`} className="block truncate text-xl font-semibold tracking-[-0.02em] after:absolute after:inset-0">{p.name}</Link>;
+  const name = <Link to={homeOf(p)} className="block truncate text-xl font-semibold tracking-[-0.02em] after:absolute after:inset-0">{p.name}</Link>;
   const address = url ? <Visit url={url} className="relative z-1 text-muted hover:text-ink" /> : <p className="truncate text-muted">{p.description || (p.services.length ? plural(p.services.length, "service") : "No services yet")}</p>;
   const logos = <ul aria-label="Services" className="flex items-center gap-3">{p.services.slice(0, 7).map((s) => <li key={s.id} title={s.name}><ServiceIcon s={s} size={row ? 20 : 22} /><span className="sr-only">{s.name}</span></li>)}{p.services.length > 7 && <li className="text-sm text-muted">+{p.services.length - 7}</li>}</ul>;
   const when = p.deleting ? "Deleting" : latest ? <Time at={latest.created_at} /> : <Time at={p.created_at} />;
