@@ -1,5 +1,9 @@
 # Hosty
 
+[![Tests](https://github.com/Oddworks-Labs/hosty/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Oddworks-Labs/hosty/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/Oddworks-Labs/hosty)](https://github.com/Oddworks-Labs/hosty/releases/latest)
+[![License](https://img.shields.io/github/license/Oddworks-Labs/hosty)](LICENSE)
+
 Deploy applications, databases and services to your own server. Push code, get a URL with HTTPS, and keep control of the machine.
 
 ![A Hosty project with an application, a database and a cache](docs/images/project.png)
@@ -38,6 +42,10 @@ The installer adds Docker if it is missing, starts Hosty as a service, and print
 
 **Make it yours.** Three themes, each with its own layout and in dark and light: Modern, Focus and Ledger. Choose one under Settings, Appearance.
 
+| Focus | Ledger |
+|---|---|
+| ![A service in the Focus theme](docs/images/focus.png) | ![A project in the Ledger theme](docs/images/ledger.png) |
+
 **Automate.** Everything in the dashboard is also in the [REST API, the CLI and an MCP server](docs/api.md) for AI assistants.
 
 ## Resource use
@@ -51,6 +59,19 @@ The installer adds Docker if it is missing, starts Hosty as a service, and print
 
 Measured on x86_64 with `node tests/bench.mjs`. This is the Hosty process itself. The Caddy proxy, Docker and your applications come on top, and builds use memory while they run.
 
+## How it compares
+
+| | Hosty | Coolify | Dokploy | CapRover |
+|---|---|---|---|---|
+| Written in | Rust | PHP | TypeScript | TypeScript |
+| Needs besides Docker | nothing | PostgreSQL, Redis | PostgreSQL, Redis | Docker Swarm |
+| Recommended memory for the platform | under 50 MB used | 2 GB | 2 GB | 1 GB |
+| Releases without downtime | yes | yes | yes | yes |
+| Preview deployments | yes | yes | yes | no |
+| MCP server built in | yes | no | no | no |
+
+The other projects are older and do things Hosty does not do yet; the [roadmap](docs/roadmap.md) lists what is missing. Figures for them come from their own documentation at the time of writing. Corrections are welcome.
+
 ## Documentation
 
 - [Running Hosty](docs/operations.md): domains, settings, updates and channels, more servers
@@ -59,6 +80,7 @@ Measured on x86_64 with `node tests/bench.mjs`. This is the Hosty process itself
 - [Security](SECURITY.md)
 - [Roadmap and known limits](docs/roadmap.md)
 - [Contributing](CONTRIBUTING.md)
+- [Changelog](CHANGELOG.md)
 - [Releasing](docs/releasing.md): channels, and what is tested before a release
 
 ## License

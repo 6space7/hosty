@@ -1,0 +1,43 @@
+# Changelog
+
+What changed for people who run Hosty. Every release is on the [releases page](https://github.com/Oddworks-Labs/hosty/releases) with its downloads.
+
+## 0.1.4 (2026-12-28)
+
+- Hosty moved to [Oddworks-Labs/hosty](https://github.com/Oddworks-Labs/hosty). Servers on older versions find their updates through the old address.
+
+## 0.1.3 (2026-12-28)
+
+- **Updates from the dashboard.** Settings → Updates shows the installed version, looks for a newer one and installs it. A version that does not start is replaced by the previous one.
+- **Release channels:** Stable, Beta and Edge, and optional automatic updates.
+- A project's pages have their own names (Services, All deployments, All domains, …), every page shows where it is, and a project with one service opens on that service.
+- Add a domain from the project's domain list, and a service from every page of a project.
+- One click opens a service in the Modern theme.
+
+## 0.1.2 (2026-12-28)
+
+- **Adding or removing a domain, service or preview no longer interrupts other applications.** The proxy is not reloaded for them any more.
+- A public domain gets its certificate at its first visit, which Hosty makes itself.
+- After an upgrade, the proxy's routes are written again when Hosty starts.
+
+## 0.1.1 (2026-12-28)
+
+- Builds work on servers whose Docker uses the older image store.
+- Faster reads from the database: simple dashboard requests use up to three times less CPU.
+- The installer checks the address Hosty really listens on.
+
+## 0.1.0 (2026-12-27)
+
+The first release.
+
+- Deploy from GitHub and GitLab, a Dockerfile, a Compose file, a container image or `hosty up`; frameworks are recognized and built with Railpack.
+- Zero-downtime releases, health checks, rollbacks and preview deployments.
+- Databases and service templates, private networking, variables and shared secrets.
+- Custom domains with automatic HTTPS.
+- Backups to the server or S3-compatible storage, and restoring.
+- Live logs and metrics, notifications, scheduled commands.
+- Teams, roles and two-factor sign-in.
+- More servers over SSH.
+- Connect GitHub in a few clicks through a private GitHub App.
+- Three themes in dark and light.
+- REST API, CLI and MCP server.
