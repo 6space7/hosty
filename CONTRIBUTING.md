@@ -23,7 +23,11 @@ node tests/e2e/run.mjs releases     # one suite
 KEEP=1 node tests/e2e/run.mjs access   # leave the instance running to look around
 (cd tests && npm ci) && node tests/ui.mjs   # the dashboard in a real browser, with accessibility checks
 node tests/bench.mjs                # memory, CPU and binary size (use a release build)
+node tests/e2e/upgrade.mjs <older hosty binary>   # an older release with data, taken over by your build
+sh tests/budget.sh target/release/hosty           # limits on binary size and idle memory
 ```
+
+CI runs all of these on every push and pull request, and also `tests/install.sh`, which installs, updates and removes Hosty on a fresh machine (do not run that one on a machine you need). `main` only accepts changes whose `tests` check passed; a release is built only from such a commit.
 
 The end-to-end tests start their own Hosty under a separate Docker namespace and clean up after themselves. They do not touch other containers. The first run downloads images and takes a few minutes longer.
 

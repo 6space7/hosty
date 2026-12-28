@@ -43,6 +43,7 @@ export class Hosty {
   constructor() {
     this.dir = mkdtempSync(join(tmpdir(), "hosty-e2e-"));
     this.base = `http://127.0.0.1:${PORTS.api}`;
+    this.bin = BIN; // the upgrade test starts an older release first
     this.env = {
       ...process.env,
       HOSTY_DATA_DIR: join(this.dir, "data"),
@@ -59,7 +60,7 @@ export class Hosty {
   }
   async start() {
     const log = openSync(join(this.dir, "hosty.log"), "a");
-    this.child = spawn(BIN, ["server"], { env: this.env, stdio: ["ignore", log, log] });
+    this.child = spawn(this.bin, ["server"], { env: this.env, stdio: ["ignore", log, log] });
     await until("the API", async () => (await fetch(`${this.base}/api/v1/health`)).ok, 20);
   }
   async kill(signal = "SIGTERM") {
@@ -69,7 +70,7 @@ export class Hosty {
   }
   async setup() {
     await this.start();
-    const { stdout } = await run(BIN, ["setup-url"], { env: this.env });
+    const { stdout } = await run(this.bin, ["setup-url"], { env: this.env });
     const token = new URL(stdout.trim()).searchParams.get("token");
     const refused = await this.raw("POST", "/setup", { token: "wrong", email: "a@b.co", name: "x", password: "long enough pw" });
     equal(refused.status, 403, "setup with a wrong token");

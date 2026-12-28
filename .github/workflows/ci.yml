@@ -18,7 +18,7 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
-      - run: sudo apt-get install -y -qq shellcheck && shellcheck install.sh scripts/cargo tests/install.sh
+      - run: sudo apt-get install -y -qq shellcheck && shellcheck install.sh scripts/cargo tests/install.sh tests/budget.sh
 
   e2e:
     runs-on: ${{ matrix.runner || 'ubuntu-latest' }}
@@ -54,6 +54,39 @@ jobs:
         env: { HOSTY_BUILD: 2, HOSTY_VERSION_SUFFIX: -next }
       - run: sudo sh tests/install.sh /tmp/hosty-old /tmp/hosty-new
 
+  # A server that is in use moves from an older release to this build and keeps everything.
+  upgrade:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 24, cache: npm, cache-dependency-path: web/package-lock.json }
+      - run: npm ci && npm run build
+        working-directory: web
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build
+        env: { HOSTY_BUILD: 1 }
+      - name: Download the first release and the latest one
+        run: |
+          for from in download/v0.1.0 latest/download; do
+            mkdir -p "/tmp/old/$from"
+            curl -fsSL --retry 3 "https://github.com/6space7/hosty/releases/$from/hosty-linux-x86_64.tar.gz" | tar -xz -C "/tmp/old/$from"
+          done
+      - run: node tests/e2e/upgrade.mjs /tmp/old/download/v0.1.0/hosty
+      - run: node tests/e2e/upgrade.mjs /tmp/old/latest/download/hosty
+
+  # The release build stays small and light.
+  budget:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 24, cache: npm, cache-dependency-path: web/package-lock.json }
+      - run: npm ci && npm run build
+        working-directory: web
+      - run: scripts/cargo build --release --locked
+      - run: sh tests/budget.sh target/release/hosty
+
   ui:
     runs-on: ubuntu-latest
     steps:
@@ -70,3 +103,12 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: failure()
         with: { name: ui-failure, path: target/ui-failure.png, if-no-files-found: ignore }
+
+  # The one check that branch protection asks for: every job above passed.
+  tests:
+    if: always()
+    needs: [check, e2e, install, upgrade, budget, ui]
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          [ "${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') }}" = true ]
