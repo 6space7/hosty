@@ -1,19 +1,24 @@
 # Proposes updates of dependencies once a week. Each proposal runs the full test suite.
+# Small updates come together in one proposal; a new major version comes alone, at most three at a time.
 version: 2
 updates:
   - package-ecosystem: cargo
     directory: /
     schedule: { interval: weekly }
+    open-pull-requests-limit: 3
     groups: { rust: { update-types: [minor, patch] } }
   - package-ecosystem: npm
     directory: /web
     schedule: { interval: weekly }
+    open-pull-requests-limit: 3
     groups: { dashboard: { update-types: [minor, patch] } }
   - package-ecosystem: npm
     directory: /tests
     schedule: { interval: weekly }
+    open-pull-requests-limit: 3
     groups: { tests: { update-types: [minor, patch] } }
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
+    open-pull-requests-limit: 3
     groups: { actions: { patterns: ["*"] } }
