@@ -4,8 +4,9 @@ import { join } from "node:path";
 import { Hosty, NS, cleanup, docker, run } from "./lib.mjs";
 import * as suites from "./suites.mjs";
 
-// Recovery kills Hosty. Releases counts dropped requests and proxy reloads, which a suite beside it would add to.
-const alone = ["releases", "recovery"];
+// Recovery kills Hosty. Domains reloads the proxy for its certificates, which can fail a request of a
+// suite beside it, and releases counts both.
+const alone = ["releases", "recovery", "domains"];
 const wanted = process.argv.slice(2);
 const names = Object.keys(suites).filter((n) => !wanted.length || wanted.includes(n));
 const h = new Hosty();
