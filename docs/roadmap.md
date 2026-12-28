@@ -35,7 +35,6 @@ Wanted, with open questions.
 ## Not planned
 
 - **Kubernetes or Docker Swarm.** Hosty talks to Docker directly, and stays small because of it.
-- **Paid editions.** Everything in this repository is Apache 2.0.
 
 ## Known limits
 
