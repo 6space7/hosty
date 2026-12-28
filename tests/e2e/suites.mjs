@@ -160,7 +160,7 @@ let reached = "no"; net.connect(u.port, u.hostname, () => { reached = u.hostname
   await h.live(app);
   equal((await web(hostOf(app))).body, "postgres", "private network");
   equal(JSON.parse((await web(hostOf(app), "/env")).body).S, "from-project", "shared variable");
-  equal(await docker("inspect", "-f", "{{json .HostConfig.PortBindings}}", c), "{}", "the database is not published");
+  check(["{}", "null"].includes(await docker("inspect", "-f", "{{json .HostConfig.PortBindings}}", c)), "the database is not published");
   const other = await h.project("Stranger");
   const lonely = await h.post(`/projects/${other.id}/services`, { name: "lonely", config: { source: { type: "image", image: "nginx:alpine" }, port: 80 } });
   await h.live(lonely);

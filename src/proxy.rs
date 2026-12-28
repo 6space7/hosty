@@ -301,6 +301,7 @@ fn render(routes: &[Route], email: Option<&str>) -> Value {
         "headers": { "Content-Type": ["text/plain; charset=utf-8"] },
         "body": "{http.error.status_code} {http.error.status_text}\nThe application is not responding.\n"
     }] }] });
+    // Only failed requests reach the log, because of its level.
     json!({
         "admin": { "listen": "localhost:2019" },
         "logging": { "logs": { "default": { "level": "WARN" } } },
@@ -308,8 +309,8 @@ fn render(routes: &[Route], email: Option<&str>) -> Value {
             "http": {
                 "grace_period": "10s",
                 "servers": {
-                    "https": { "listen": [":443"], "routes": secure, "errors": errors },
-                    "http": { "listen": [":80"], "routes": plain, "errors": errors },
+                    "https": { "listen": [":443"], "routes": secure, "errors": errors, "logs": {} },
+                    "http": { "listen": [":80"], "routes": plain, "errors": errors, "logs": {} },
                 }
             },
             "tls": { "automation": { "policies": policies } }

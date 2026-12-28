@@ -88,6 +88,62 @@ async fn railpack(ctx: &Ctx, log: &DeployLog) -> Result<PathBuf> {
     Ok(bin)
 }
 
+/// Held for reading while a build uses a builder of ours, so that it is never stopped under one.
+static BUILDER: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
+
+fn builder(ctx: &Ctx, docker: &Docker) -> String {
+    let server = crypto::sha256_hex(docker.host());
+    format!("{}-{}", ctx.cfg.namespace, &server[..8])
+}
+
+/// Railpack needs BuildKit's merge operation. The one inside Docker only has it with the containerd
+/// image store, which Docker installations that were upgraded from before version 29 lack.
+/// Those get a BuildKit container of their own.
+async fn own_builder(ctx: &Ctx, docker: &Docker, log: &DeployLog) -> Result<Option<String>> {
+    let info = docker.info().await?;
+    if info["DriverStatus"].to_string().contains("containerd") {
+        return Ok(None);
+    }
+    static CREATING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one_at_a_time = CREATING.lock().await;
+    let name = builder(ctx, docker);
+    let known = ctx
+        .docker_cli(docker)
+        .args(["buildx", "inspect", &name])
+        .output()
+        .await?;
+    if !known.status.success() {
+        log.info(
+            "Docker keeps images in its older format here, so Hosty starts a separate BuildKit",
+        );
+        let mut cmd = ctx.docker_cli(docker);
+        cmd.args([
+            "buildx",
+            "create",
+            "--driver=docker-container",
+            "--name",
+            &name,
+        ]);
+        if !log.command(cmd).await? {
+            bail!("The builder could not be created. The log has the reason.");
+        }
+    }
+    Ok(Some(name))
+}
+
+/// Ends our own BuildKit unless a build uses it. Its cache stays, or goes too when `remove` is set.
+pub async fn release_builder(ctx: &Ctx, docker: &Docker, remove: bool) {
+    let Ok(_alone) = BUILDER.try_write() else {
+        return;
+    };
+    let action = if remove { "rm" } else { "stop" };
+    let _ = ctx
+        .docker_cli(docker)
+        .args(["buildx", action, &builder(ctx, docker)])
+        .output()
+        .await;
+}
+
 /// Application variables that may be handed to build tools running on the control plane. Names that
 /// would redirect or hijack those tools themselves are left out.
 pub fn passthrough(env: &Env) -> impl Iterator<Item = (&String, &String)> {
@@ -199,8 +255,18 @@ impl Build<'_> {
         for (key, _) in passthrough(self.env) {
             cmd.args(["--secret", &format!("id={key},env={key}")]);
         }
+        let using = BUILDER.read().await;
+        let own = own_builder(self.ctx, self.docker, self.log).await?;
+        if let Some(name) = &own {
+            cmd.args(["--builder", name]);
+        }
         cmd.arg("-f").arg(&plan).arg(dir);
-        self.finish(cmd).await
+        let result = self.finish(cmd).await;
+        drop(using);
+        if own.is_some() {
+            release_builder(self.ctx, self.docker, false).await; // idle, it would keep its memory
+        }
+        result
     }
 
     async fn finish(&self, cmd: tokio::process::Command) -> Result<()> {
