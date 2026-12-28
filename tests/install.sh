@@ -48,6 +48,10 @@ publish() {
 version() { /usr/local/bin/hosty --version; }
 healthy() { curl -fsS -o /dev/null --max-time 2 "$api/api/v1/health"; }
 status() { sed -n 's/^state=//p' /run/hosty-update/status 2>/dev/null; }
+# For until_ok, which has to look again on every try.
+is_version() { [ "$(version)" = "$1" ]; }
+is_status() { [ "$(status)" = "$1" ]; }
+gone() { [ ! -e "$1" ]; }
 call() { curl -fsS -b "$site/cookies" -H "origin: $api" -H 'content-type: application/json' "$@"; }
 field() { sed -n "s/.*\"$1\":\\([^,}]*\\).*/\\1/p" | tr -d '"'; }
 
@@ -89,15 +93,15 @@ found=$(call -X POST "$api/api/v1/system/update/check")
 
 step "update from the dashboard"
 call -X POST -o /dev/null "$api/api/v1/system/update/apply"
-until_ok 90 test "$(version)" = "$new_version" || fail "still $(version)"
-until_ok 30 test "$(status)" = "done" || fail "the update reports $(cat /run/hosty-update/status)"
+until_ok 90 is_version "$new_version" || fail "still $(version)"
+until_ok 30 is_status "done" || fail "the update reports $(cat /run/hosty-update/status)"
 until_ok 30 healthy || fail "not healthy after the update"
 after=$(call "$api/api/v1/system/update")
 [ "$(printf %s "$after" | field available)" = false ] || fail "the update is still offered: $after"
 
 step "a request for anything but a channel is ignored"
 su -s /bin/sh hosty -c "printf 'stable; touch /tmp/hosty-test-owned\n' > /var/lib/hosty/update-request"
-until_ok 20 test ! -e /var/lib/hosty/update-request || fail "the request was not picked up"
+until_ok 20 gone /var/lib/hosty/update-request || fail "the request was not picked up"
 sleep 2
 [ ! -e /tmp/hosty-test-owned ] || fail "the request was run as a command"
 [ "$(version)" = "$new_version" ] || fail "the version changed"
@@ -105,7 +109,7 @@ sleep 2
 step "a channel that names something odd is refused"
 printf 'version=9\ntag=v9/../../x\nbuild=9\n' > "$site/channels/stable"
 su -s /bin/sh hosty -c "echo stable > /var/lib/hosty/update-request"
-until_ok 30 test "$(status)" = failed || fail "the update reports $(cat /run/hosty-update/status)"
+until_ok 30 is_status failed || fail "the update reports $(cat /run/hosty-update/status)"
 
 step "a release that does not start is taken back"
 # shellcheck disable=SC2016
@@ -113,8 +117,8 @@ printf '#!/bin/sh\n[ "$1" = --version ] && echo "hosty 9.9.9" && exit 0\nsleep 3
 chmod 755 "$site/broken"
 publish v0.0.3 "$site/broken" 3
 su -s /bin/sh hosty -c "echo stable > /var/lib/hosty/update-request"
-until_ok 30 test "$(status)" = running || fail "the update did not start: $(cat /run/hosty-update/status)"
-until_ok 150 test "$(status)" = failed || fail "the update reports $(cat /run/hosty-update/status)"
+until_ok 30 is_status running || fail "the update did not start: $(cat /run/hosty-update/status)"
+until_ok 150 is_status failed || fail "the update reports $(cat /run/hosty-update/status)"
 grep -q 'previous one was put back' /run/hosty-update/status || fail "unexpected reason: $(cat /run/hosty-update/status)"
 [ "$(version)" = "$new_version" ] || fail "left on $(version)"
 until_ok 30 healthy || fail "not healthy after the failed update"
