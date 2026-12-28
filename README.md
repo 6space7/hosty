@@ -79,7 +79,7 @@ The other projects are older and do things Hosty does not do yet; the [roadmap](
 - [Architecture](docs/architecture.md)
 - [Security](SECURITY.md)
 - [Roadmap and known limits](docs/roadmap.md)
-- [Contributing](CONTRIBUTING.md)
+- [Contributing](CONTRIBUTING.md) and the [code of conduct](CODE_OF_CONDUCT.md)
 - [Changelog](CHANGELOG.md)
 - [Releasing](docs/releasing.md): channels, and what is tested before a release
 
