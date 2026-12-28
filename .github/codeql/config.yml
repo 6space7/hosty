@@ -1,0 +1,7 @@
+# What code scanning leaves out, and why.
+paths-ignore:
+  - tests # talk to throwaway servers with self-signed certificates
+query-filters:
+  # Flags every serde_json::from_slice of a request body. serde_json builds plain data and runs no
+  # code from its input, and each request is limited in size before it gets there.
+  - exclude: { id: rust/unsafe-deserialization }
