@@ -20,6 +20,7 @@ browser, CLI, MCP client ──▶ hosty (Axum, SQLite, job queue, monitor)
 | `src/deploy/` | The pipeline: detection, builds, Compose, variables, logs, release |
 | `src/docker.rs` | A small Docker Engine client |
 | `src/proxy.rs` | Renders Caddy's configuration from the database |
+| `src/update.rs`, `install.sh` | Release channels; the installer also carries out updates asked for in the dashboard |
 | `src/servers.rs` | SSH tunnels, provisioning, host statistics |
 | `src/jobs.rs` | The job queue |
 | `src/monitor.rs` | Health reconciliation, metrics, schedules, cleanup |

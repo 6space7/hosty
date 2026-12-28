@@ -18,14 +18,14 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
-      - run: sudo apt-get install -y -qq shellcheck && shellcheck install.sh scripts/cargo
+      - run: sudo apt-get install -y -qq shellcheck && shellcheck install.sh scripts/cargo tests/install.sh
 
   e2e:
     runs-on: ${{ matrix.runner || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
-        suites: [railpack releases, postgres storage, compose templates, previews github domains access cli, remote recovery notifications tasks]
+        suites: [railpack releases, postgres storage updates, compose templates, previews github domains access cli, remote recovery notifications tasks]
         include: [{ suites: railpack postgres compose access tasks, runner: ubuntu-24.04-arm }]
     steps:
       - uses: actions/checkout@v5
@@ -35,7 +35,24 @@ jobs:
         working-directory: web
       - uses: Swatinem/rust-cache@v2
       - run: cargo build
+        env: { HOSTY_BUILD: 1 } # a build with a number, like a release, so that updates are offered to it
       - run: node tests/e2e/run.mjs ${{ matrix.suites }}
+
+  # Installs Hosty on the runner the way a server gets it, then updates it through a channel.
+  install:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 24, cache: npm, cache-dependency-path: web/package-lock.json }
+      - run: npm ci && npm run build
+        working-directory: web
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build && cp target/debug/hosty /tmp/hosty-old
+        env: { HOSTY_BUILD: 1 }
+      - run: cargo build && cp target/debug/hosty /tmp/hosty-new
+        env: { HOSTY_BUILD: 2, HOSTY_VERSION_SUFFIX: -next }
+      - run: sudo sh tests/install.sh /tmp/hosty-old /tmp/hosty-new
 
   ui:
     runs-on: ubuntu-latest

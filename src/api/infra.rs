@@ -472,8 +472,7 @@ pub async fn delete_destination(State(ctx): State<Ctx>, Path(id): Path<String>) 
 const SETTINGS: [&str; 3] = ["dashboard_domain", "base_domain", "acme_email"];
 
 pub async fn settings(State(ctx): State<Ctx>) -> ApiResult {
-    let mut v =
-        json!({ "version": env!("CARGO_PKG_VERSION"), "dashboard_url": ctx.dashboard_url() });
+    let mut v = json!({ "version": crate::update::VERSION, "dashboard_url": ctx.dashboard_url() });
     for key in SETTINGS {
         v[key] = ctx.db.setting(key).unwrap_or_default().into();
     }

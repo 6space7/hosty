@@ -1,0 +1,22 @@
+name: Audit
+# Looks for dependencies with known security problems: every week, and whenever dependencies change.
+on:
+  schedule: [{ cron: "17 5 * * 1" }]
+  pull_request: { paths: [Cargo.lock, web/package-lock.json, tests/package-lock.json] }
+  push: { branches: [main], paths: [Cargo.lock, web/package-lock.json, tests/package-lock.json] }
+  workflow_dispatch:
+permissions: { contents: read }
+
+jobs:
+  dependencies:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: taiki-e/install-action@v2
+        with: { tool: cargo-audit }
+      - run: cargo audit
+      - uses: actions/setup-node@v5
+        with: { node-version: 24 }
+      # What ends up in the dashboard that Hosty serves; build tools are not shipped.
+      - run: npm audit --omit=dev --audit-level=high
+        working-directory: web

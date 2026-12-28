@@ -1,10 +1,84 @@
 name: Release
+# Publishes a build to a release channel:
+#   a tag v1.2.3                                → stable
+#   a tag v1.2.3-beta.1                         → beta
+#   every commit on main whose tests passed     → edge
+# Nothing is published before the tests of that exact commit have passed. See docs/releasing.md.
 on:
   push: { tags: ["v*"] }
-permissions: { contents: write, id-token: write, attestations: write }
+  workflow_run: { workflows: [CI], types: [completed], branches: [main] }
+permissions: { contents: write, id-token: write, attestations: write, actions: read }
+concurrency: { group: "release-${{ github.event_name == 'push' && github.ref_name || 'edge' }}", cancel-in-progress: false }
 
 jobs:
+  plan:
+    if: github.event_name == 'push' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.plan.outputs.sha }}
+      tag: ${{ steps.plan.outputs.tag }}
+      channel: ${{ steps.plan.outputs.channel }}
+      version: ${{ steps.plan.outputs.version }}
+      suffix: ${{ steps.plan.outputs.suffix }}
+      build: ${{ steps.plan.outputs.build }}
+      publish: ${{ steps.plan.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v5
+        with: { fetch-depth: 0, ref: "${{ github.event.workflow_run.head_sha || github.sha }}" }
+      - id: plan
+        env: { EVENT: "${{ github.event_name }}", TAG: "${{ github.ref_name }}" }
+        run: |
+          sha=$(git rev-parse HEAD)
+          # The number of commits tells builds apart and puts them in order, across channels.
+          build=$(git rev-list --count HEAD)
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          publish=true
+          if [ "$EVENT" = push ]; then
+            tag=$TAG
+            if [ "$tag" != "v$version" ]; then
+              echo "::error::The tag $tag does not match the version $version in Cargo.toml."
+              exit 1
+            fi
+            case "$tag" in *-*) channel=beta ;; *) channel=stable ;; esac
+            suffix=
+          else
+            tag=edge
+            channel=edge
+            suffix="-edge.$build"
+            # A run that was overtaken by a newer one has nothing to add.
+            have=$(git show origin/channels:edge 2>/dev/null | sed -n 's/^build=//p' || true)
+            if [ -n "$have" ] && [ "$have" -ge "$build" ]; then publish=false; fi
+          fi
+          {
+            echo "sha=$sha"; echo "tag=$tag"; echo "channel=$channel"; echo "version=$version$suffix"
+            echo "suffix=$suffix"; echo "build=$build"; echo "publish=$publish"
+          } >> "$GITHUB_OUTPUT"
+          echo "$channel: $version$suffix (build $build) from $sha, publish=$publish" >> "$GITHUB_STEP_SUMMARY"
+      - name: Wait for the tests of this commit
+        if: github.event_name == 'push'
+        env: { GH_TOKEN: "${{ github.token }}", SHA: "${{ steps.plan.outputs.sha }}" }
+        run: |
+          for attempt in $(seq 100); do
+            run=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$SHA" --json status,conclusion --jq '.[0] | "\(.status) \(.conclusion)"')
+            case "$run" in
+              "completed success") exit 0 ;;
+              completed*)
+                echo "::error::The tests of this commit did not pass ($run). Nothing is released."
+                exit 1 ;;
+              "")
+                if [ "$attempt" -ge 10 ]; then
+                  echo "::error::This commit has no test run. Tag a commit that was pushed to main as the newest one."
+                  exit 1
+                fi ;;
+            esac
+            sleep 30
+          done
+          echo "::error::The tests did not finish in time."
+          exit 1
+
   build:
+    needs: plan
+    if: needs.plan.outputs.publish == 'true'
     strategy:
       matrix:
         include:
@@ -13,25 +87,75 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v5
+        with: { ref: "${{ needs.plan.outputs.sha }}" }
       - uses: actions/setup-node@v5
         with: { node-version: 24 }
       - run: npm ci && npm run build
         working-directory: web
       # Static musl binaries run on any distribution.
       - run: scripts/cargo build --release --locked
+        env: { HOSTY_BUILD: "${{ needs.plan.outputs.build }}", HOSTY_VERSION_SUFFIX: "${{ needs.plan.outputs.suffix }}" }
+      - name: The binary knows which version it is
+        run: test "$(target/release/hosty --version)" = "hosty ${{ needs.plan.outputs.version }}"
       - run: tar -czf hosty-linux-${{ matrix.arch }}.tar.gz -C target/release hosty
       - uses: actions/upload-artifact@v4
         with: { name: "${{ matrix.arch }}", path: "hosty-linux-*.tar.gz" }
+
   publish:
-    needs: build
+    needs: [plan, build]
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.plan.outputs.tag }}
+      CHANNEL: ${{ needs.plan.outputs.channel }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      BUILD: ${{ needs.plan.outputs.build }}
+      SHA: ${{ needs.plan.outputs.sha }}
     steps:
       - uses: actions/checkout@v5
+        with: { ref: "${{ needs.plan.outputs.sha }}" }
       - uses: actions/download-artifact@v5
         with: { merge-multiple: true, path: dist }
       - run: cd dist && sha256sum *.tar.gz > SHA256SUMS && cp ../install.sh .
       # Lets anyone verify where a download was built: gh attestation verify <file> --repo 6space7/hosty
       - uses: actions/attest-build-provenance@v4
         with: { subject-path: "dist/*.tar.gz" }
-      - run: gh release create "$GITHUB_REF_NAME" dist/* --generate-notes
-        env: { GH_TOKEN: "${{ github.token }}" }
+      - name: Publish the release
+        run: |
+          if [ "$CHANNEL" = edge ]; then
+            notes="Built from \`main\` at $SHA, after its tests passed. This release is replaced with every such build. It is for trying out what comes next, not for a server you depend on."
+            if gh release view edge >/dev/null 2>&1; then
+              gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/edge" -f sha="$SHA" -F force=true >/dev/null
+              gh release upload edge dist/* --clobber
+              gh release edit edge --title "Edge $VERSION" --notes "$notes" --prerelease
+            else
+              gh release create edge dist/* --target "$SHA" --title "Edge $VERSION" --notes "$notes" --prerelease
+            fi
+          elif [ "$CHANNEL" = beta ]; then
+            gh release create "$TAG" dist/* --verify-tag --generate-notes --prerelease
+          else
+            gh release create "$TAG" dist/* --verify-tag --generate-notes
+          fi
+      - name: Point the channel at it
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git fetch origin channels 2>/dev/null; then
+            git worktree add ../channels FETCH_HEAD --detach
+          else
+            git worktree add ../channels --detach
+            git -C ../channels checkout --orphan channels
+            git -C ../channels rm -rfq .
+          fi
+          cd ../channels
+          printf 'Which release each channel of Hosty offers. Written by the release workflow; see docs/releasing.md on main.\n' > README.md
+          entry=$(printf 'version=%s\ntag=%s\nbuild=%s\nnotes=https://github.com/%s/releases/tag/%s\n' "$VERSION" "$TAG" "$BUILD" "$GITHUB_REPOSITORY" "$TAG")
+          # A channel also offers whatever a calmer channel has, when that is newer than its own.
+          case "$CHANNEL" in stable) raise="stable beta edge" ;; beta) raise="beta edge" ;; *) raise="edge" ;; esac
+          for name in $raise; do
+            have=$(sed -n 's/^build=//p' "$name" 2>/dev/null || true)
+            if [ "$name" = "$CHANNEL" ] || [ -z "$have" ] || [ "$have" -lt "$BUILD" ]; then printf '%s\n' "$entry" > "$name"; fi
+          done
+          git add -A
+          git commit -qm "$CHANNEL: $VERSION"
+          git push origin HEAD:channels

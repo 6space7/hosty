@@ -64,6 +64,7 @@ pub async fn run(ctx: Ctx) {
             if let Err(e) = housekeeping(&ctx) {
                 tracing::error!("housekeeping: {e:#}");
             }
+            crate::update::tick(&ctx).await;
         }
     }
 }

@@ -37,6 +37,13 @@ pub struct Config {
     /// Seconds between health reconciliation and metric samples
     #[arg(long, env = "HOSTY_MONITOR_INTERVAL", default_value_t = 30)]
     pub monitor_interval: u64,
+    /// Where the release channels are published; "off" never looks for updates
+    #[arg(
+        long,
+        env = "HOSTY_UPDATE_URL",
+        default_value = "https://raw.githubusercontent.com/6space7/hosty/channels"
+    )]
+    pub update_url: Option<String>,
 }
 
 impl Config {

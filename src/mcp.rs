@@ -292,7 +292,7 @@ where
         "initialize" => json!({
             "protocolVersion": msg["params"]["protocolVersion"].as_str().unwrap_or("2025-06-18"),
             "capabilities": { "tools": {} },
-            "serverInfo": { "name": "hosty", "version": env!("CARGO_PKG_VERSION") },
+            "serverInfo": { "name": "hosty", "version": crate::update::VERSION },
             "instructions": "Hosty deploys applications, databases and services on the user's own servers. Call list_projects first to find ids. After deploying, poll get_deployment; if it failed, read get_deployment_logs."
         }),
         "ping" => json!({}),

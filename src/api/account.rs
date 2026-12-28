@@ -18,7 +18,7 @@ pub async fn status(State(ctx): State<Ctx>) -> ApiResult {
         .scalar("SELECT count(*) FROM users", [])?
         .unwrap_or(0);
     Ok(Json(
-        json!({ "needs_setup": users == 0, "version": env!("CARGO_PKG_VERSION") }),
+        json!({ "needs_setup": users == 0, "version": crate::update::VERSION }),
     ))
 }
 

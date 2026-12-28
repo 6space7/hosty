@@ -54,6 +54,7 @@ export class Hosty {
       HOSTY_PUBLIC_HOST: "127.0.0.1",
       HOSTY_MONITOR_INTERVAL: "3",
       HOSTY_CONCURRENCY: "4",
+      HOSTY_UPDATE_URL: `http://127.0.0.1:${PORTS.api + 5}`, // served by the suite about updates, and by nothing otherwise
     };
   }
   async start() {

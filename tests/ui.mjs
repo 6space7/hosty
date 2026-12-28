@@ -276,6 +276,18 @@ try {
     await page.keyboard.press("Escape");
   });
 
+  await step("look at updates and switch the channel", async () => {
+    await page.goto(`${h.base}/settings/updates`);
+    await heading("Channel");
+    await button("Check now").click();
+    await page.getByText("the update server could not be reached").waitFor();
+    await page.getByRole("radiogroup").getByText("Beta", { exact: true }).click(); // the radio itself is hidden; its card is what people click
+    await page.getByRole("radio", { name: /^Beta/, checked: true }).waitFor();
+    await audit("updates");
+    await page.getByRole("radiogroup").getByText("Stable", { exact: true }).click(); // the radio itself is hidden; its card is what people click
+    await page.getByRole("radio", { name: /^Stable/, checked: true }).waitFor();
+  });
+
   await step("make a team", async () => {
     await page.goto(`${h.base}/settings/teams`);
     await audit("no teams");

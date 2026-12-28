@@ -679,6 +679,36 @@ export const tasks = async (h) => {
   await h.del(`/tasks/${minute.id}`);
 };
 
+export const updates = async (h) => {
+  const channels = {};
+  const server = createServer((req, res) => {
+    const body = channels[req.url];
+    res.writeHead(body ? 200 : 404).end(body ?? "");
+  }).listen(PORTS.api + 5, "127.0.0.1");
+  try {
+    const none = await h.post("/system/update/check");
+    equal([none.channel, none.available, none.latest], ["stable", false, null], "nothing is published yet");
+    check(none.error.includes("no release yet"), none.error);
+    channels["/stable"] = "version=99.0.0\ntag=v99.0.0\nbuild=1000000\nnotes=https://example.com/notes\n";
+    channels["/beta"] = "version=99.1.0-beta.1\ntag=v99.1.0-beta.1\nbuild=1000001\n";
+    const found = await h.post("/system/update/check");
+    // A binary built by hand has no build number and is never replaced; CI gives its binary one.
+    equal([found.latest.version, found.latest.notes, found.available], ["99.0.0", "https://example.com/notes", found.build > 0], "a newer release");
+    const beta = await h.patch("/system/update", { channel: "beta", automatic: true });
+    equal([beta.channel, beta.latest.version, beta.automatic], ["beta", "99.1.0-beta.1", true], "another channel");
+    equal((await h.patch("/system/update", { channel: "nightly" }).catch((e) => e)).status, 400, "unknown channel");
+    channels["/beta"] = "tag=v1; reboot\nbuild=5\n";
+    const odd = await h.post("/system/update/check");
+    check(odd.latest === null && odd.error.includes("unusual"), `a release with an odd name is refused: ${JSON.stringify(odd)}`);
+    const back = await h.patch("/system/update", { channel: "stable", automatic: false });
+    equal([back.channel, back.automatic, back.can_apply], ["stable", false, false], "back on stable; nothing here installs updates");
+    equal((await h.post("/system/update/apply").catch((e) => e)).status, 409, "no update without the installer's watcher");
+    check((await h.get("/activity")).some((a) => a.action === "system.channel"), "switching channels is recorded");
+  } finally {
+    server.close();
+  }
+};
+
 export const cli = async (h) => {
   const dir = mkdtempSync(join(tmpdir(), "hosty-cli-"));
   const write = (files) => Object.entries(files).forEach(([n, c]) => {

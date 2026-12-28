@@ -4,6 +4,7 @@ import { useParams } from "react-router";
 import { Teams } from "./teams";
 import { TwoFactor } from "./two-factor";
 import { Notifications } from "./notifications";
+import { Updates } from "./updates";
 import { ConnectGithub, useGithubReturn } from "./github";
 import { api, useAction, useApi, useCan, useMe, type Destination, type GitConnection, type GithubApp, type User } from "../lib/api";
 import { cx } from "../lib/format";
@@ -14,6 +15,7 @@ import { Command } from "./new-service";
 const TABS: [string, string, boolean, () => ReactNode][] = [
   ["general", "General", true, General], ["appearance", "Appearance", false, Appearance], ["account", "Account", false, Account], ["tokens", "API tokens", false, Tokens], ["git", "Git accounts", true, Git],
   ["users", "Users", true, Users], ["teams", "Teams", true, Teams], ["registries", "Registries", true, Registries], ["storage", "Backup storage", true, Storage], ["notifications", "Notifications", true, Notifications],
+  ["updates", "Updates", true, Updates],
 ];
 
 export function SettingsPage() {

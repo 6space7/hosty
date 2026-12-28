@@ -22,6 +22,7 @@ mod tasks;
 mod templates;
 mod totp;
 mod ui;
+mod update;
 mod util;
 
 use anyhow::{Context, Result};
@@ -30,7 +31,7 @@ use std::net::SocketAddr;
 
 /// Self-hosted deployment platform: push code, get a URL, own the server.
 #[derive(Parser)]
-#[command(name = "hosty", version)]
+#[command(name = "hosty", version = update::VERSION)]
 struct Args {
     #[command(subcommand)]
     command: Command,

@@ -9,4 +9,5 @@ if ! docker image inspect "$image" >/dev/null 2>&1; then
   printf 'FROM rust:1-alpine\nRUN apk add --no-cache musl-dev git && rustup component add clippy rustfmt\nRUN mkdir -p /cache && chmod 777 /cache\n' | docker build -q -t "$image" - >/dev/null
 fi
 exec docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e CARGO_HOME=/cache -e CARGO_TERM_COLOR="${CARGO_TERM_COLOR:-auto}" \
+  -e HOSTY_BUILD -e HOSTY_VERSION_SUFFIX \
   -v hosty-cargo-cache:/cache -v "$root:/src" -w /src "$image" cargo "$@"

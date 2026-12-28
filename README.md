@@ -14,7 +14,7 @@ On a Linux server with systemd (x86_64 or arm64), with ports 80 and 443 free:
 curl -fsSL https://raw.githubusercontent.com/6space7/hosty/main/install.sh | sudo sh
 ```
 
-The installer adds Docker if it is missing, starts Hosty as a service, and prints a link for creating your account. Run it again to upgrade.
+The installer adds Docker if it is missing, starts Hosty as a service, and prints a link for creating your account. Later versions are installed from the dashboard, under Settings → Updates.
 
 ## What it does
 
@@ -53,12 +53,13 @@ Measured on x86_64 with `node tests/bench.mjs`. This is the Hosty process itself
 
 ## Documentation
 
-- [Running Hosty](docs/operations.md): domains, settings, upgrades, more servers
+- [Running Hosty](docs/operations.md): domains, settings, updates and channels, more servers
 - [API, CLI and MCP](docs/api.md)
 - [Architecture](docs/architecture.md)
 - [Security](SECURITY.md)
 - [Roadmap and known limits](docs/roadmap.md)
 - [Contributing](CONTRIBUTING.md)
+- [Releasing](docs/releasing.md): channels, and what is tested before a release
 
 ## License
 

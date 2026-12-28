@@ -10,6 +10,7 @@ mod projects;
 mod services;
 mod tasks;
 mod teams;
+mod updates;
 
 use crate::{app::Ctx, crypto, models::User, util};
 use axum::{
@@ -219,6 +220,10 @@ routes! {
     delete "/backup-destinations/{id}" Admin infra::delete_destination, "Remove backup storage";
     get "/settings" Admin infra::settings, "Instance settings";
     patch "/settings" Admin infra::update_settings, "Change instance settings";
+    get "/system/update" Admin updates::get, "This version of Hosty and what its release channel offers";
+    post "/system/update/check" Admin updates::check, "Look for a new version now";
+    patch "/system/update" Admin updates::configure, "Choose the release channel or automatic updates";
+    post "/system/update/apply" Admin updates::apply, "Install the new version; Hosty restarts";
 }
 
 async fn openapi() -> Json<Value> {
@@ -238,7 +243,7 @@ async fn openapi() -> Json<Value> {
     }
     Json(json!({
         "openapi": "3.1.0",
-        "info": { "title": "Hosty API", "version": env!("CARGO_PKG_VERSION") },
+        "info": { "title": "Hosty API", "version": crate::update::VERSION },
         "servers": [{ "url": "/api/v1" }],
         "paths": paths,
         "components": { "securitySchemes": { "token": { "type": "http", "scheme": "bearer" } } }

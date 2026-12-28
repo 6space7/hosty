@@ -36,6 +36,8 @@ pub struct App {
     pub github_pending: Mutex<HashMap<String, crate::github_app::Pending>>,
     /// Installation tokens and when to renew them, by connection
     pub github_tokens: Mutex<HashMap<String, (String, i64)>>,
+    /// What the release channel offered when Hosty last looked
+    pub update: Mutex<crate::update::Known>,
     pub shutdown: CancellationToken,
 }
 pub type Ctx = Arc<App>;
@@ -88,7 +90,7 @@ impl App {
             vault,
             db,
             http: reqwest::Client::builder()
-                .user_agent(concat!("hosty/", env!("CARGO_PKG_VERSION")))
+                .user_agent(concat!("hosty/", env!("HOSTY_VERSION")))
                 .connect_timeout(Duration::from_secs(10))
                 .pool_max_idle_per_host(0) // outbound calls are rare; idle TLS sessions only cost memory
                 .build()?,
@@ -102,6 +104,7 @@ impl App {
             login_failures: Mutex::default(),
             github_pending: Mutex::default(),
             github_tokens: Mutex::default(),
+            update: Mutex::default(),
             shutdown: CancellationToken::new(),
             cfg,
         });

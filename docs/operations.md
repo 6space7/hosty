@@ -42,9 +42,31 @@ A project is visible to everyone until you choose teams for it in its settings. 
 | `HOSTY_DATA_DIR` | `/var/lib/hosty` | Database, keys, logs, local backups |
 | `HOSTY_LOG` | `info` | Log filter; read the log with `journalctl -u hosty` |
 
-## Upgrading and removing
+## Updates
 
-Run the installer again to upgrade. Applications are not touched, and the previous binary is put back if the new one does not start. `sh install.sh --uninstall` removes Hosty and leaves your applications and data in place.
+**Settings → Updates** shows the version that is running and what its release channel offers. **Update** installs it: Hosty restarts, which takes a few seconds, and your applications keep running. If the new version does not start, the previous one is put back and the page says why.
+
+There are three channels:
+
+| Channel | What it gets | For |
+|---|---|---|
+| Stable | Tested releases | Servers you depend on. This is the default. |
+| Beta | Candidates for the next release | Trying a release shortly before everyone gets it |
+| Edge | A build of the newest code, every time its tests pass | Trying out what comes next |
+
+Switching the channel never installs an older version. You get the channel's next release once it is newer than what runs.
+
+**Automatic updates** are off unless you turn them on. With them, Hosty looks every few hours and updates when no deployment is running.
+
+To look for updates, Hosty fetches one small file from GitHub. Nothing about your server is sent. `HOSTY_UPDATE_URL=off` in `/etc/hosty.env` stops it from looking.
+
+Hosty has no rights to replace itself. The installer sets up a small systemd unit for that: when you press Update, Hosty leaves a request in its data directory, and the unit runs the installer of the new release as root. `journalctl -u hosty-update` shows what it did.
+
+Running the installer again by hand updates as well, and so does `HOSTY_CHANNEL=beta` or `HOSTY_VERSION=v0.2.0` in front of it. A server that was installed before version 0.1.3 needs this once to get the Update button.
+
+## Removing
+
+`sh install.sh --uninstall` removes Hosty and leaves your applications and data in place.
 
 ## Moving or restoring Hosty itself
 
