@@ -2,7 +2,7 @@
 
 What changed for people who run Hosty. Every release is on the [releases page](https://github.com/Oddworks-Labs/hosty/releases) with its downloads.
 
-## Unreleased
+## 0.1.7 (2026-12-31)
 
 - **Usage alerts:** a notification when a disk stays more than 90% full, or a service stays above 90% of its memory limit, and another when it is over. Channels that report outages get them without a change.
 - **Disks no longer fill up with build cache.** From 85% on, Hosty clears cache that was not used for a day. `HOSTY_CLEAN_DISK_AT` changes the percentage or turns it off.
