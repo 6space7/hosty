@@ -19,6 +19,7 @@ struct State {
     repairs: HashMap<String, (u32, i64)>,
     /// services whose crash was reported → since when they are healthy again
     down: HashMap<String, Option<i64>>,
+    usage: crate::usage::Usage,
     last_schedule: i64,
     last_hourly: i64,
     /// Servers whose proxy this process has written. A newer Hosty may lay routes out differently.
@@ -131,6 +132,7 @@ async fn check_server(ctx: &Ctx, server: &Server, state: &mut State) -> Result<(
 async fn sample_host(ctx: &Ctx, server: &Server, state: &mut State) -> Result<()> {
     let s = servers::host_sample(ctx, server).await?;
     let now = util::now();
+    state.usage.disk(ctx, server, s.disk_used, s.disk_total);
     if let Some((then, p)) = state.hosts.get(&server.id) {
         let secs = (now - then).max(1) as f64 / 1000.0;
         let total = s.cpu_total.saturating_sub(p.cpu_total).max(1) as f64;
@@ -204,6 +206,7 @@ async fn sample_service(
     state: &mut State,
 ) {
     let (mut cpu, mut mem, mut limit, mut rx, mut tx, mut sampled) = (0.0, 0, 0, 0.0, 0.0, false);
+    let mut fullest: Option<f64> = None;
     for c in containers.iter().filter(|c| c["State"] == "running") {
         let Some(id) = c["Id"].as_str() else { continue };
         let Ok(s) = docker.stats(id).await else {
@@ -215,13 +218,19 @@ async fn sample_service(
             .unwrap_or(0);
         let m = &s["memory_stats"];
         // Page cache is reclaimable and would make every service look memory hungry.
-        mem += m["usage"]
+        let used = m["usage"]
             .as_u64()
             .unwrap_or(0)
             .saturating_sub(m["stats"]["inactive_file"].as_u64().unwrap_or(0));
+        mem += used;
         // Without a limit Docker reports the memory of the whole machine.
         if service.config.memory_mb.is_some() {
-            limit += m["limit"].as_u64().unwrap_or(0);
+            let own = m["limit"].as_u64().unwrap_or(0);
+            limit += own;
+            if own > 0 {
+                let percent = 100.0 * used as f64 / own as f64;
+                fullest = Some(fullest.unwrap_or(0.0).max(percent));
+            }
         }
         let sum = |k: &str| {
             s["networks"]
@@ -239,6 +248,9 @@ async fn sample_service(
             tx += t.saturating_sub(pt) as f64 / secs;
             sampled = true;
         }
+    }
+    if let Some(percent) = fullest {
+        state.usage.memory(ctx, service, percent);
     }
     if sampled {
         if let Err(e) = record(

@@ -24,6 +24,7 @@ browser, CLI, MCP client ──▶ hosty (Axum, SQLite, job queue, monitor)
 | `src/servers.rs` | SSH tunnels, provisioning, host statistics |
 | `src/jobs.rs` | The job queue |
 | `src/monitor.rs` | Health reconciliation, metrics, schedules, cleanup |
+| `src/usage.rs` | Clears old build cache before a disk fills; alerts about disks and memory limits |
 | `src/engines.rs`, `backup.rs`, `s3.rs` | Databases, backups, S3 |
 | `src/git.rs`, `github_app.rs` | GitHub and GitLab: repositories, webhooks, the GitHub App and its short-lived tokens |
 | `src/notify.rs`, `tasks.rs`, `totp.rs` | Notifications, scheduled commands, two-factor codes |

@@ -7,8 +7,7 @@ Where Hosty is going. The order within a section is the order we expect to work 
 Being worked on, or next in line.
 
 - **More service templates** ([#7](https://github.com/Oddworks-Labs/hosty/issues/7)). There are 14 today.
-- **Looking after the server**: clearing the build cache before the disk fills, and backing up Hosty's own database and keys.
-- **Usage alerts**: a notification when a disk is nearly full or a service stays close to its memory limit.
+- **Backing up Hosty itself**: its database and keys, encrypted, to external storage. Today it keeps a daily copy of the database on the server.
 - **Smaller images for Next.js** by building in standalone mode.
 
 ## Next

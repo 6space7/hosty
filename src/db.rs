@@ -13,6 +13,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/004_two_factor.sql"),
     include_str!("../migrations/005_tasks.sql"),
     include_str!("../migrations/006_teams.sql"),
+    include_str!("../migrations/007_usage_alerts.sql"),
 ];
 
 pub struct Db(Mutex<Connection>);

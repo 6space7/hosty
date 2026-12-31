@@ -183,7 +183,7 @@ pub async fn provision(State(ctx): State<Ctx>, Path(id): Path<String>) -> ApiRes
 
 pub async fn prune(State(ctx): State<Ctx>, Path(id): Path<String>) -> ApiResult {
     let docker = ctx.docker(&find_server(&ctx, &id)?);
-    let freed = docker.prune_build_cache().await?;
+    let freed = docker.prune_build_cache(None).await?;
     crate::deploy::build::release_builder(&ctx, &docker, true).await;
     Ok(Json(json!({ "freed": freed })))
 }

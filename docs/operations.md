@@ -12,7 +12,7 @@ Ports 80 and 443 must be free and reachable. Port 8787 serves the dashboard unti
 2. Under Settings, set a **dashboard domain**. The dashboard is then served over HTTPS, and you can close port 8787 in the firewall. Docker traffic from the proxy reaches it internally, so also allow port 8787 from Docker's networks if your firewall filters those.
 3. Set an **application domain** such as `apps.example.com` with a wildcard DNS record. Until then, applications get `*.sslip.io` addresses, which are HTTP only.
 4. Turn on backups for each database and add S3 storage so they survive the server.
-5. Under Settings, Notifications, choose where to hear about failed deployments, failed backups and services that go down.
+5. Under Settings, Notifications, choose where to hear about failed deployments, failed backups, services that go down, disks that are nearly full and services close to their memory limit.
 6. Under Settings, Account, turn on two-factor sign-in.
 
 ## Connecting GitHub
@@ -39,6 +39,7 @@ A project is visible to everyone until you choose teams for it in its settings. 
 | `HOSTY_PROXY_BIND` | `0.0.0.0` | Host address the proxy binds to |
 | `HOSTY_CONCURRENCY` | `2` | Deployments and backups at the same time |
 | `HOSTY_MONITOR_INTERVAL` | `30` | Seconds between health checks and measurements |
+| `HOSTY_CLEAN_DISK_AT` | `85` | Percent of a disk in use from which Hosty clears build cache that was not used for a day. This is the cache of the whole Docker engine. `0` turns it off |
 | `HOSTY_DATA_DIR` | `/var/lib/hosty` | Database, keys, logs, local backups |
 | `HOSTY_LOG` | `info` | Log filter; read the log with `journalctl -u hosty` |
 

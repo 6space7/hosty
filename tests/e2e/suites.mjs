@@ -626,7 +626,7 @@ export const notifications = (h) => inbox(async ({ got, mails, url, port, refuse
   const mail = await add("email", { host: "127.0.0.1", port, security: "none", username: "u", password: "mail-password", from: "Hosty <hosty@example.com>", to: "a@example.com, b@example.com" });
   const listed = JSON.stringify(await h.get("/notifications"));
   check(!/s3cret-value|secret-part|mail-password/.test(listed), "secrets stay on the server");
-  equal(hook.events, ["deploy_failed", "down", "backup_failed", "task_failed"], "default events");
+  equal(hook.events, ["deploy_failed", "down", "backup_failed", "task_failed", "usage"], "default events");
 
   await h.post(`/notifications/${hook.id}/test`);
   const test = got.find((m) => m.body.event === "test");
@@ -663,6 +663,17 @@ export const notifications = (h) => inbox(async ({ got, mails, url, port, refuse
   await h.post(`/services/${s.id}/deploy`);
   await until("a message that it is back", () => down().includes(true), 90);
   equal(down(), [false, true], "one message each");
+
+  // Close to the memory limit for a while, then not.
+  const usage = () => mine("/hook").filter((m) => m.body.event === "usage").map((m) => m.body.good);
+  const hungry = await h.post(`/projects/${p.id}/services`, { name: "hungry", config: { source: { type: "image", image: "nginx:alpine" }, memory_mb: 64 } });
+  await h.live(hungry);
+  const [big] = await containersOf(hungry);
+  await docker("exec", "-d", big, "sh", "-c", "dd if=/dev/zero of=/dev/shm/fill bs=1M count=53");
+  await until("a message about its memory", () => usage().includes(false), 90);
+  await docker("exec", big, "rm", "-f", "/dev/shm/fill");
+  await until("a message that it is over", () => usage().includes(true), 40);
+  equal(usage(), [false, true], "one message each about memory");
 
   await h.patch(`/notifications/${hook.id}`, { enabled: false });
   await h.del(`/notifications/${slack.id}`);

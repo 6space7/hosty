@@ -23,6 +23,7 @@ mod templates;
 mod totp;
 mod ui;
 mod update;
+mod usage;
 mod util;
 
 use anyhow::{Context, Result};

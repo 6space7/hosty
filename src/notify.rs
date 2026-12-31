@@ -24,6 +24,11 @@ pub const EVENTS: &[(&str, bool, &str)] = &[
     ("down", true, "A service or server is down, or back up"),
     ("backup_failed", true, "A backup or restore failed"),
     ("task_failed", true, "A scheduled command failed"),
+    (
+        "usage",
+        true,
+        "A disk is nearly full, or a service is close to its memory limit",
+    ),
 ];
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -170,6 +175,8 @@ pub fn from_activity(app: &App, action: &str, message: &str, project: &str, serv
         "service.recovered" => ("down", true),
         "backup.failed" | "backup.restore_failed" => ("backup_failed", false),
         "task.failed" => ("task_failed", false),
+        "service.memory_high" => ("usage", false),
+        "service.memory_ok" => ("usage", true),
         _ => return,
     };
     let newest = |sql: &str| app.db.scalar::<String>(sql, [service]).ok().flatten();
@@ -177,6 +184,7 @@ pub fn from_activity(app: &App, action: &str, message: &str, project: &str, serv
         "deployment.failed" => newest("SELECT error FROM deployments WHERE service_id=?1 AND status='failed' ORDER BY finished_at DESC LIMIT 1"),
         "deployment.ready" => newest("SELECT commit_message FROM deployments WHERE service_id=?1 AND status='ready' ORDER BY finished_at DESC LIMIT 1"),
         "backup.failed" => newest("SELECT error FROM backups WHERE service_id=?1 AND status='failed' ORDER BY finished_at DESC LIMIT 1"),
+        "service.memory_high" => Some("When it reaches the limit, it is stopped and started again. Raise the limit under Settings, or look for a leak under Metrics.".into()),
         _ => None,
     };
     let name: Option<String> = app

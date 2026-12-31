@@ -510,9 +510,17 @@ impl Docker {
         }
     }
 
-    pub async fn prune_build_cache(&self) -> Result<u64> {
+    /// Clears build cache that no build uses, or only what was last used before `unused_for`.
+    pub async fn prune_build_cache(&self, unused_for: Option<&str>) -> Result<u64> {
+        let path = match unused_for {
+            Some(age) => format!(
+                "/build/prune?all=true&filters={}",
+                encode(&json!({ "until": [age] }).to_string())
+            ),
+            None => "/build/prune".into(),
+        };
         Ok(
-            self.call(Method::POST, "/build/prune", None).await?["SpaceReclaimed"]
+            self.call(Method::POST, &path, None).await?["SpaceReclaimed"]
                 .as_u64()
                 .unwrap_or(0),
         )

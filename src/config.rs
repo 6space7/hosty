@@ -37,6 +37,9 @@ pub struct Config {
     /// Seconds between health reconciliation and metric samples
     #[arg(long, env = "HOSTY_MONITOR_INTERVAL", default_value_t = 30)]
     pub monitor_interval: u64,
+    /// Percent of a disk in use from which old build cache is cleared; 0 never clears it
+    #[arg(long, env = "HOSTY_CLEAN_DISK_AT", default_value_t = 85)]
+    pub clean_disk_at: u8,
     /// Where the release channels are published; "off" never looks for updates
     #[arg(
         long,

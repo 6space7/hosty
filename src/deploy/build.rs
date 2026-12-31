@@ -144,8 +144,6 @@ pub async fn release_builder(ctx: &Ctx, docker: &Docker, remove: bool) {
         .await;
 }
 
-/// Application variables that may be handed to build tools running on the control plane. Names that
-/// would redirect or hijack those tools themselves are left out.
 /// Fails when fetched source contains a link to Hosty's own files, which build tools would follow.
 /// Other links out of the source are normal, such as a virtual environment's link to Python.
 pub async fn refuse_links(source: &Path, data_dir: &Path) -> Result<()> {
@@ -199,6 +197,8 @@ pub async fn write_new(path: &Path, text: &str) -> Result<()> {
     Ok(())
 }
 
+/// Application variables that may be handed to build tools running on the control plane. Names that
+/// would redirect or hijack those tools themselves are left out.
 pub fn passthrough(env: &Env) -> impl Iterator<Item = (&String, &String)> {
     env.iter().filter(|(k, _)| {
         !["PATH", "HOME", "SHELL", "IFS"].contains(&k.as_str())
