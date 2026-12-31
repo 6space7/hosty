@@ -6,7 +6,6 @@ Where Hosty is going. The order within a section is the order we expect to work 
 
 Being worked on, or next in line.
 
-- **A security review of Hosty itself**: backups, scheduled commands, uploads and the SSH connection to other servers, where a mistake would hand someone the server.
 - **More service templates** ([#7](https://github.com/Oddworks-Labs/hosty/issues/7)). There are 14 today.
 - **Looking after the server**: clearing the build cache before the disk fills, and backing up Hosty's own database and keys.
 - **Usage alerts**: a notification when a disk is nearly full or a service stays close to its memory limit.

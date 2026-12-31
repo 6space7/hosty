@@ -108,7 +108,6 @@ impl App {
             shutdown: CancellationToken::new(),
             cfg,
         });
-        app.write_registry_auth()?;
         Ok(app)
     }
 

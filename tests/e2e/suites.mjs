@@ -1,5 +1,5 @@
 // Each suite works in projects of its own, so they run in parallel against one instance.
-import { mkdtempSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { createHmac } from "node:crypto";
 import { Agent, createServer } from "node:http";
 import { createServer as createTcp } from "node:net";
@@ -20,7 +20,10 @@ async function forge(fn) {
 }
 
 export const railpack = (h) => forge(async (f) => {
-  f.commit("demo/app", { ...nodeApp("v1"), ".env.example": "GREETING=hello\n" }, "first");
+  // A hostile repository: a link where Hosty used to write its build plan, to a file it may write.
+  const victim = join(h.dir, "victim");
+  writeFileSync(victim, "untouched");
+  f.commit("demo/app", { ...nodeApp("v1"), ".env.example": "GREETING=hello\n", ".hosty-railpack-plan.json": { symlinkTo: victim } }, "first");
   const source = git(f.cloneUrl("demo/app"));
   const found = await h.post("/git/detect", { source });
   equal([found.label, found.builder, found.env[0].key, found.commit.message], ["Node.js", "railpack", "GREETING", "first"], "detection");
@@ -34,6 +37,7 @@ export const railpack = (h) => forge(async (f) => {
   const d = await h.live(s, "ready", 480); // the first build downloads Railpack and its base images
   equal([d.commit_message, d.branch], ["first", "main"], "commit details");
   equal((await web(hostOf(s))).body, "v1", "response through the proxy");
+  equal(readFileSync(victim, "utf8"), "untouched", "a link in the repository is not written through");
   const env = JSON.parse((await web(hostOf(s), "/env")).body);
   equal([env.API_SECRET, env.COPY, env.HOSTY_PUBLIC_URL], ["very-secret-value-42", "very-secret-value-42!", s.url], "environment");
   check(!(await h.logText(d.id)).includes("very-secret-value-42"), "secrets are masked in the deployment log");
@@ -535,6 +539,21 @@ export const access = async (h) => {
   await h.put(`/projects/${p.id}/variables`, { raw: "TOKEN=abc" });
   equal((await h.call("GET", `/projects/${p.id}/variables`, undefined, ro))[0].value, null, "read-only tokens do not see values");
   equal((await h.call("POST", "/projects", { name: "x" }, ro).catch((e) => e)).status, 403, "read-only token cannot write");
+  const cache = await h.post(`/projects/${p.id}/services`, { name: "cache", engine: "redis" });
+  await h.live(cache);
+  const copy = await h.backedUp(cache);
+  for (const path of [`/services/${cache.id}/connection`, `/backups/${copy.id}/download`]) {
+    equal((await h.raw("GET", path, undefined, { authorization: `Bearer ${ro}` })).status, 403, `${path} with a read-only token`);
+    equal((await h.raw("GET", path, undefined, { authorization: `Bearer ${h.token}` })).status, 200, `${path} with a full token`);
+  }
+
+  // Source that links to Hosty's own files is refused before anything reads it.
+  await forge(async (f) => {
+    f.commit("evil/app", { ...dockerApp("x"), ".nvmrc": { symlinkTo: join(h.dir, "data/master.key") } });
+    const evil = await h.post(`/projects/${p.id}/services`, { name: "evil", config: { source: git(f.cloneUrl("evil/app")) } });
+    const d = await h.live(evil, "failed");
+    check(d.error.includes(".nvmrc") && d.error.includes("link"), d.error);
+  });
   const db = await run("strings", [join(h.dir, "data/hosty.db")]).catch(() => null);
   if (db) check(!db.stdout.includes("a long password"), "no plain passwords on disk");
 
@@ -543,6 +562,16 @@ export const access = async (h) => {
   const bad = [];
   for (let i = 0; i < 7; i++) bad.push((await h.raw("POST", "/login", { email: "admin@example.com", password: "wrong" }, { "x-forwarded-for": "203.0.113.9" })).status);
   equal([bad[0], bad.at(-1)], [401, 429], "login attempts are limited");
+  // Any container can reach the dashboard's port, but only the proxy may say who is asking.
+  const [c] = await containersOf(cache);
+  const guess = (from, ip) => docker("exec", from, "sh", "-c", `wget -S -O /dev/null --header 'content-type: application/json' --header 'x-forwarded-for: ${ip}' --post-data '{"email":"nobody@example.com","password":"wrong"}' http://$(ip route | awk '/default/{print $3}'):${PORTS.api}/api/v1/login 2>&1 | grep -o 'HTTP/1.1 [0-9]*' | tail -1`);
+  const firstAndLast = async (from, net) => {
+    const all = [];
+    for (let i = 1; i <= 7; i++) all.push((await guess(from, `${net}.${i}`)).trim().split(" ")[1]);
+    return [all[0], all.at(-1)];
+  };
+  equal(await firstAndLast(c, "192.0.2"), ["401", "429"], "an application cannot make up addresses");
+  equal(await firstAndLast(`${NS}-proxy`, "198.18.0"), ["401", "401"], "the proxy passes on real addresses");
   equal((await h.raw("POST", "/setup", { token: "x", email: "a@b.co", name: "", password: "long enough pw" })).status, 409, "setup works only once");
 };
 
@@ -701,7 +730,7 @@ export const updates = async (h) => {
     const odd = await h.post("/system/update/check");
     check(odd.latest === null && odd.error.includes("unusual"), `a release with an odd name is refused: ${JSON.stringify(odd)}`);
     const back = await h.patch("/system/update", { channel: "stable", automatic: false });
-    equal([back.channel, back.automatic, back.can_apply], ["stable", false, false], "back on stable; nothing here installs updates");
+    equal([back.channel, back.automatic, back.can_apply], ["stable", false, existsSync("/etc/systemd/system/hosty-update.path")], "back on stable; only an installed Hosty can update itself");
     equal((await h.post("/system/update/apply").catch((e) => e)).status, 409, "no update without the installer's watcher");
     check((await h.get("/activity")).some((a) => a.action === "system.channel"), "switching channels is recorded");
   } finally {

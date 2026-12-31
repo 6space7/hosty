@@ -22,10 +22,16 @@ impl DeployLog {
     }
 
     /// Values that must never appear in the log. Short ones are skipped: masking "1" or "true"
-    /// would only garble the output.
+    /// would only garble the output. Output arrives line by line, so a private key or another value
+    /// of several lines is masked by its lines as well.
     pub fn mask<'a>(&self, values: impl Iterator<Item = &'a String>) {
-        let mut list: Vec<String> = values.filter(|v| v.len() >= 8).cloned().collect();
-        list.sort_by_key(|v| std::cmp::Reverse(v.len()));
+        let mut list: Vec<String> = values
+            .flat_map(|v| std::iter::once(v.as_str()).chain(v.lines().map(str::trim)))
+            .filter(|v| v.len() >= 8)
+            .map(String::from)
+            .collect();
+        list.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+        list.dedup();
         *self.secrets.lock().unwrap() = list;
     }
 
@@ -105,9 +111,23 @@ mod tests {
     fn masks_secrets_and_strips_ansi() {
         let path = std::env::temp_dir().join(format!("hosty-log-{}", util::random(8)));
         let log = DeployLog::open(&path).unwrap();
-        log.mask(["supersecret".to_string(), "1".to_string()].iter());
+        log.mask(
+            [
+                "supersecret".to_string(),
+                "1".to_string(),
+                "BEGIN\nfirst-half\r\n  second-half\nEND".to_string(),
+            ]
+            .iter(),
+        );
         log.out("\u{1b}[32mtoken=supersecret 1\u{1b}[0m");
+        log.out("key: first-half");
+        log.out("second-half");
         let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            !text.contains("-half") && text.contains("\tkey: ••••••\n"),
+            "{text}"
+        );
+        let text = text.lines().next().unwrap().to_string() + "\n";
         assert!(text.ends_with("\tout\ttoken=•••••• 1\n"), "{text}");
         std::fs::remove_file(path).unwrap();
     }

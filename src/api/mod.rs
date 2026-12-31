@@ -77,6 +77,16 @@ impl Auth {
             _ => Access::Viewer,
         }
     }
+    /// Reading passwords and data takes as much trust as changing them.
+    pub fn may_read_secrets(&self) -> ApiResult<()> {
+        if self.can_write() {
+            return Ok(());
+        }
+        Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "This token is read-only, so it cannot read passwords or data".into(),
+        ))
+    }
     pub fn can_write(&self) -> bool {
         !self.read_only && self.level() >= Access::Member
     }

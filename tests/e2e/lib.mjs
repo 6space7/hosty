@@ -2,7 +2,7 @@
 import { spawn, execFileSync, execFile } from "node:child_process";
 import { createServer } from "node:http";
 import { createHmac, generateKeyPairSync, randomBytes, verify } from "node:crypto";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, openSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, openSync, symlinkSync } from "node:fs";
 import { request } from "node:http";
 import { request as requestTls } from "node:https";
 import { tmpdir } from "node:os";
@@ -225,6 +225,10 @@ export class Forge {
     }
     for (const [name, content] of Object.entries(files)) {
       const path = join(work, name);
+      if (content?.symlinkTo) {
+        symlinkSync(content.symlinkTo, path);
+        continue;
+      }
       if (content === null) rmSync(path);
       else {
         mkdirSync(dirname(path), { recursive: true });

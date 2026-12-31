@@ -574,7 +574,12 @@ pub async fn restore(
     ok()
 }
 
-pub async fn download(State(ctx): State<Ctx>, Path(id): Path<String>) -> ApiResult<Response> {
+pub async fn download(
+    State(ctx): State<Ctx>,
+    Extension(auth): Extension<Auth>,
+    Path(id): Path<String>,
+) -> ApiResult<Response> {
+    auth.may_read_secrets()?;
     let (b, _) = find_backup(&ctx, &id)?;
     let file = tokio::fs::File::open(backup::local_path(&ctx, &b))
         .await

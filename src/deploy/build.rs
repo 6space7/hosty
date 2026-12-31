@@ -146,10 +146,63 @@ pub async fn release_builder(ctx: &Ctx, docker: &Docker, remove: bool) {
 
 /// Application variables that may be handed to build tools running on the control plane. Names that
 /// would redirect or hijack those tools themselves are left out.
+/// Fails when fetched source contains a link to Hosty's own files, which build tools would follow.
+/// Other links out of the source are normal, such as a virtual environment's link to Python.
+pub async fn refuse_links(source: &Path, data_dir: &Path) -> Result<()> {
+    let (source, data) = (source.canonicalize()?, data_dir.canonicalize()?);
+    tokio::task::spawn_blocking(move || {
+        let mut dirs = vec![source.clone()];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir)? {
+                let entry = entry?;
+                let kind = entry.file_type()?;
+                if kind.is_dir() {
+                    dirs.push(entry.path());
+                } else if kind.is_symlink() {
+                    // A link to nothing cannot be read through.
+                    let Ok(target) = entry.path().canonicalize() else {
+                        continue;
+                    };
+                    let private = target.starts_with(&data)
+                        || data.starts_with(&target)
+                        || target.starts_with("/proc");
+                    if private && !target.starts_with(&source) {
+                        let name = entry.path();
+                        let name = name.strip_prefix(&source).unwrap_or(&name);
+                        bail!(
+                            "“{}” is a link to a place on the server that builds may not read",
+                            name.display()
+                        );
+                    }
+                }
+            }
+        }
+        Ok(())
+    })
+    .await?
+}
+
+/// Writes a file into fetched source, replacing a link of that name instead of following it.
+pub async fn write_new(path: &Path, text: &str) -> Result<()> {
+    use tokio::io::AsyncWriteExt;
+    match tokio::fs::remove_file(path).await {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+        _ => {}
+    }
+    let mut file = tokio::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .await?;
+    file.write_all(text.as_bytes()).await?;
+    file.flush().await?;
+    Ok(())
+}
+
 pub fn passthrough(env: &Env) -> impl Iterator<Item = (&String, &String)> {
     env.iter().filter(|(k, _)| {
         !["PATH", "HOME", "SHELL", "IFS"].contains(&k.as_str())
-            && !["DOCKER_", "LD_", "BUILDX_", "COMPOSE_"]
+            && !["DOCKER_", "LD_", "BUILDX_", "COMPOSE_", "MISE_", "GIT_"]
                 .iter()
                 .any(|p| k.starts_with(p))
     })
@@ -180,7 +233,13 @@ impl Build<'_> {
         };
         match dockerfile {
             Some(file) => self.dockerfile(&dir, &file).await,
-            None => self.railpack(workspace, &dir).await,
+            None => {
+                // Beside the checkout, not in it: a repository could have put a link in its place.
+                let plan = workspace.with_extension("plan.json");
+                let result = self.railpack(&plan, &dir).await;
+                let _ = tokio::fs::remove_file(&plan).await;
+                result
+            }
         }
     }
 
@@ -216,15 +275,14 @@ impl Build<'_> {
         self.finish(cmd).await
     }
 
-    async fn railpack(&self, workspace: &Path, dir: &Path) -> Result<()> {
+    async fn railpack(&self, plan: &Path, dir: &Path) -> Result<()> {
         self.log.step("Building with Railpack");
         let bin = railpack(self.ctx, self.log).await?;
-        let plan = workspace.join(".hosty-railpack-plan.json");
         let mut cmd = tokio::process::Command::new(bin);
         cmd.arg("prepare")
             .arg(dir)
             .arg("--plan-out")
-            .arg(&plan)
+            .arg(plan)
             .envs(passthrough(self.env))
             .env("NO_COLOR", "1");
         for (key, _) in passthrough(self.env) {
@@ -260,7 +318,7 @@ impl Build<'_> {
         if let Some(name) = &own {
             cmd.args(["--builder", name]);
         }
-        cmd.arg("-f").arg(&plan).arg(dir);
+        cmd.arg("-f").arg(plan).arg(dir);
         let result = self.finish(cmd).await;
         drop(using);
         if own.is_some() {
@@ -308,6 +366,35 @@ mod tests {
                 && inside(&base, "evil").is_err()
                 && inside(&base, "nope").is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn source_cannot_reach_hosty_through_links() {
+        use std::os::unix::fs::symlink;
+        let data = std::env::temp_dir().join(format!("hosty-links-{}", crate::util::random(8)));
+        let source = data.join("builds/one");
+        std::fs::create_dir_all(source.join("web")).unwrap();
+        std::fs::write(data.join("master.key"), "key").unwrap();
+        std::fs::write(source.join("web/real"), "").unwrap();
+        symlink("real", source.join("web/inside")).unwrap();
+        symlink("/nowhere/at/all", source.join("web/dangling")).unwrap();
+        symlink("/bin/sh", source.join("web/python")).unwrap();
+        refuse_links(&source, &data).await.unwrap();
+        for target in ["../../../master.key", "/", "/proc/self/environ", "../../.."] {
+            let link = source.join("web/.nvmrc");
+            symlink(target, &link).unwrap();
+            assert!(refuse_links(&source, &data).await.is_err(), "{target}");
+            std::fs::remove_file(link).unwrap();
+        }
+
+        let compose = source.join("compose.yaml");
+        symlink(data.join("master.key"), &compose).unwrap();
+        write_new(&compose, "services: {}").await.unwrap();
+        write_new(&compose, "services: {a: {}}").await.unwrap();
+        let read = |p| std::fs::read_to_string(p).unwrap();
+        assert_eq!(read(data.join("master.key")), "key");
+        assert_eq!(read(compose), "services: {a: {}}");
+        std::fs::remove_dir_all(data).unwrap();
     }
 
     #[test]

@@ -44,6 +44,18 @@ fn origin(url: &str) -> Option<&str> {
 }
 
 /// Shallow checkout of one branch or commit. `on_line` receives git's progress.
+/// An address as it may be shown: `https://user:token@host/x` without the part before the `@`.
+pub fn without_login(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url.into();
+    };
+    let host = rest.split('/').next().unwrap_or_default();
+    match host.rfind('@') {
+        Some(at) if scheme.starts_with("http") => format!("{scheme}://{}", &rest[at + 1..]),
+        _ => url.into(),
+    }
+}
+
 pub async fn checkout(
     ctx: &Ctx,
     source: &Source,
@@ -129,7 +141,7 @@ pub async fn checkout(
     git(s(&["remote", "add", "origin", url])).await?;
     git(s(&["fetch", "-q", "--depth", "1", "origin", wanted]))
         .await
-        .with_context(|| format!("Could not fetch {url}"))?;
+        .with_context(|| format!("Could not fetch {}", without_login(url)))?;
     git(s(&["checkout", "-q", "FETCH_HEAD"])).await?;
     if dest.join(".gitmodules").exists() {
         git(s(&[
@@ -144,6 +156,7 @@ pub async fn checkout(
         .await
         .context("fetching submodules")?;
     }
+    crate::deploy::build::refuse_links(dest, &ctx.cfg.data_dir).await?;
     let log = git(s(&["log", "-1", "--format=%H%x00%an%x00%s"])).await?;
     let mut parts = log.split('\0').map(String::from);
     let mut commit = Commit {
@@ -612,6 +625,21 @@ fn gitlab_hook(event: &str, v: &Value) -> Hook {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn logins_are_left_out_of_addresses() {
+        for (url, shown) in [
+            (
+                "https://me:tok@en@git.example/a/b",
+                "https://git.example/a/b",
+            ),
+            ("https://git.example/a@b", "https://git.example/a@b"),
+            ("git@git.example:a/b", "git@git.example:a/b"),
+            ("ssh://git@git.example/a", "ssh://git@git.example/a"),
+        ] {
+            assert_eq!(without_login(url), shown);
+        }
+    }
 
     #[test]
     fn github_signature_is_enforced() {

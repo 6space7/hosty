@@ -2,6 +2,17 @@
 
 What changed for people who run Hosty. Every release is on the [releases page](https://github.com/Oddworks-Labs/hosty/releases) with its downloads.
 
+## 0.1.6 (2026-12-31)
+
+Security fixes from a review of Hosty's own code. Please update.
+
+- A repository or uploaded archive could make a build overwrite files that belong to Hosty, such as its database, by containing a link in the right place. Exploiting it took the ability to push to a repository that Hosty deploys, or to deploy.
+- Source code that links to Hosty's own files is now refused.
+- Read-only API tokens of members and administrators could read database passwords and download backups. They no longer can.
+- The limit on sign-in attempts could be avoided by anything that reaches port 8787 from a private address, including deployed applications.
+- Deployment logs also mask the single lines of secrets that span several lines, such as private keys, and logins inside repository addresses.
+- Registry credentials stay readable for Hosty after the installer or `hosty setup-url` ran as root.
+
 ## 0.1.5 (2026-12-28)
 
 - Checking a domain again shows that it is working and says what it found.

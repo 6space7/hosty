@@ -4,7 +4,7 @@ use crate::{crypto, totp, util};
 use axum::extract::{ConnectInfo, Path};
 use axum::Extension;
 use serde::Deserialize;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 
 const SESSION_DAYS: i64 = 30;
 
@@ -132,19 +132,45 @@ pub struct Login {
     code: String,
 }
 
-/// The proxy sits on a private address, so only then is its forwarding header believed.
-fn client_ip(peer: SocketAddr, headers: &HeaderMap) -> String {
-    let private = match peer.ip() {
-        std::net::IpAddr::V4(ip) => ip.is_private() || ip.is_loopback(),
-        std::net::IpAddr::V6(ip) => ip.is_loopback(),
-    };
+/// Who is signing in, for the limit on attempts. The forwarding header is believed only from
+/// Hosty's own proxy and from this machine; anyone else could make up a new address per attempt.
+async fn client_ip(ctx: &Ctx, peer: SocketAddr, headers: &HeaderMap) -> String {
+    let peer = peer.ip().to_canonical();
     let forwarded = headers
         .get("x-forwarded-for")
         .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.rsplit(',').next());
+        .and_then(|v| v.rsplit(',').next())
+        .and_then(|v| v.trim().parse::<IpAddr>().ok());
     match forwarded {
-        Some(ip) if private => ip.trim().to_string(),
-        _ => peer.ip().to_string(),
+        Some(ip) if peer.is_loopback() || is_proxy(ctx, peer).await => network_of(ip),
+        _ => network_of(peer),
+    }
+}
+
+/// Whether an address belongs to the proxy's container on this server.
+async fn is_proxy(ctx: &Ctx, ip: IpAddr) -> bool {
+    let docker = crate::docker::Docker::new(&ctx.cfg.docker_socket);
+    let name = crate::proxy::container(ctx);
+    let found = tokio::time::timeout(std::time::Duration::from_secs(3), docker.inspect(&name));
+    let Ok(Ok(c)) = found.await else {
+        return false;
+    };
+    let networks = c["NetworkSettings"]["Networks"].as_object();
+    networks.into_iter().flat_map(|n| n.values()).any(|n| {
+        ["IPAddress", "GlobalIPv6Address"]
+            .iter()
+            .any(|k| n[*k].as_str().and_then(|v| v.parse::<IpAddr>().ok()) == Some(ip))
+    })
+}
+
+/// An IPv6 customer gets a whole /64, so all of it counts as one address.
+fn network_of(ip: IpAddr) -> String {
+    match ip.to_canonical() {
+        IpAddr::V6(ip) if !ip.is_loopback() => {
+            let s = ip.segments();
+            format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
+        }
+        ip => ip.to_string(),
     }
 }
 
@@ -212,7 +238,7 @@ pub async fn login(
             "Cross-site request refused".into(),
         ));
     }
-    let ip = client_ip(peer, &headers);
+    let ip = client_ip(&ctx, peer, &headers).await;
     attempt(&ctx, &ip)?;
     let user: Option<User> = ctx
         .db
@@ -578,4 +604,18 @@ pub async fn delete_user(
         None,
     );
     ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn addresses_are_grouped_by_owner() {
+        let of = |s: &str| network_of(s.parse().unwrap());
+        assert_eq!(of("203.0.113.9"), "203.0.113.9");
+        assert_eq!(of("::ffff:203.0.113.9"), "203.0.113.9");
+        assert_eq!(of("2001:db8:1:2:aaaa::1"), of("2001:db8:1:2:bbbb::2"));
+        assert_ne!(of("2001:db8:1:2::1"), of("2001:db8:1:3::1"));
+    }
 }

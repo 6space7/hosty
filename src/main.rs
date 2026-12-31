@@ -125,6 +125,7 @@ fn reset_password(cfg: config::Config, email: &str) -> Result<()> {
 
 async fn serve(cfg: config::Config) -> Result<()> {
     let ctx = app::App::open(cfg)?;
+    ctx.write_registry_auth()?;
     let listener = tokio::net::TcpListener::bind(ctx.cfg.listen)
         .await
         .with_context(|| format!("listening on {}", ctx.cfg.listen))?;

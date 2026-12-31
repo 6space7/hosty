@@ -364,7 +364,8 @@ impl Run<'_> {
                 });
             }
             Source::Git { url, root, .. } => {
-                self.log.step(&format!("Fetching {url}"));
+                self.log
+                    .step(&format!("Fetching {}", git::without_login(url)));
                 let commit = git::checkout(
                     self.ctx,
                     &config.source,
@@ -410,6 +411,7 @@ impl Run<'_> {
                 if !self.log.command(tar).await? {
                     bail!("The uploaded archive could not be unpacked");
                 }
+                build::refuse_links(workspace, &self.ctx.cfg.data_dir).await?;
                 String::new()
             }
             Source::Inline => {
@@ -475,7 +477,7 @@ impl Run<'_> {
         ) {
             (Some(text), _) => {
                 let path = dir.join("compose.yaml");
-                tokio::fs::write(&path, text).await?;
+                build::write_new(&path, text).await?;
                 path
             }
             (None, Some(name)) if !name.is_empty() => build::inside(&dir, name)?,

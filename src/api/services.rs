@@ -442,7 +442,12 @@ pub async fn containers(State(ctx): State<Ctx>, Path(id): Path<String>) -> ApiRe
     Ok(Json(list.iter().map(view).collect::<Vec<_>>().into()))
 }
 
-pub async fn connection(State(ctx): State<Ctx>, Path(id): Path<String>) -> ApiResult {
+pub async fn connection(
+    State(ctx): State<Ctx>,
+    Extension(auth): Extension<Auth>,
+    Path(id): Path<String>,
+) -> ApiResult {
+    auth.may_read_secrets()?;
     let s = find(&ctx, &id)?;
     let engine = s
         .config
