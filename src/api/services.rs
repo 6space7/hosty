@@ -14,6 +14,18 @@ pub fn find(ctx: &Ctx, id: &str) -> ApiResult<Service> {
         .ok_or_else(|| not_found("Service"))
 }
 
+/// What a reader may see of a service: a login written into the repository address is left out
+/// for those who could not have typed it.
+pub fn view_for(ctx: &Ctx, s: &Service, auth: &Auth) -> ApiResult<Value> {
+    let mut v = view(ctx, s)?;
+    if !auth.can_write() {
+        if let Some(url) = v["config"]["source"]["url"].as_str() {
+            v["config"]["source"]["url"] = crate::git::without_login(url).into();
+        }
+    }
+    Ok(v)
+}
+
 pub fn view(ctx: &Ctx, s: &Service) -> ApiResult<Value> {
     let mut v = json!(s);
     let project = ctx.db.project(&s.project_id)?;
@@ -58,14 +70,18 @@ pub async fn list(State(ctx): State<Ctx>, Extension(auth): Extension<Auth>) -> A
     Ok(Json(
         all.iter()
             .filter(|s| !hidden.contains(&s.project_id))
-            .map(|s| view(&ctx, s))
+            .map(|s| view_for(&ctx, s, &auth))
             .collect::<ApiResult<Vec<_>>>()?
             .into(),
     ))
 }
 
-pub async fn get_one(State(ctx): State<Ctx>, Path(id): Path<String>) -> ApiResult {
-    Ok(Json(view(&ctx, &find(&ctx, &id)?)?))
+pub async fn get_one(
+    State(ctx): State<Ctx>,
+    Extension(auth): Extension<Auth>,
+    Path(id): Path<String>,
+) -> ApiResult {
+    Ok(Json(view_for(&ctx, &find(&ctx, &id)?, &auth)?))
 }
 
 pub async fn templates() -> ApiResult {
@@ -361,7 +377,7 @@ pub async fn update(
             .exec("UPDATE services SET name=?2 WHERE id=?1", [&id, &name])?;
     }
     ctx.emit("service", Some(&service.project_id), Some(&id), None);
-    get_one(State(ctx), Path(id)).await
+    Ok(Json(view(&ctx, &find(&ctx, &id)?)?)) // only those who may change it get here
 }
 
 pub fn queue_delete(ctx: &Ctx, s: &Service) -> ApiResult<()> {

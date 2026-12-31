@@ -321,7 +321,7 @@ export const previews = (h) => forge(async (f) => {
   equal(s.warning, null, "webhook registration");
   await h.live(s);
   const [hook] = f.hooks;
-  check(f.statuses.some((x) => x.sha === base && x.state === "success"), "commit status");
+  await until("the commit status", () => f.statuses.some((x) => x.sha === base && x.state === "success"), 20); // reported after the deployment is marked ready
 
   const forged = await h.raw("POST", `/webhooks/${s.id}`, { ref: "refs/heads/main" }, { "x-github-event": "push", "x-hub-signature-256": "sha256=00" });
   equal(forged.status, 401, "forged webhook");
@@ -396,7 +396,7 @@ export const github = (h) => forge(async (f) => {
   const s = await h.post(`/projects/${p.id}/services`, { name: "site", config: { source: git(repo.url, { branch: "main", connection_id: gh.id, repo: repo.name }), auto_deploy: true, previews: true } });
   equal([s.warning, s.webhook, f.hooks.length], [null, true, 0], "no webhook per repository");
   await h.live(s);
-  check(f.statuses.some((x) => x.sha === base && x.state === "success"), "commit status");
+  await until("the commit status", () => f.statuses.some((x) => x.sha === base && x.state === "success"), 20); // reported after the deployment is marked ready
 
   const [app] = f.apps.values();
   const sha = f.commit("ada/private", dockerApp("main-2"), "ship it");
@@ -546,6 +546,13 @@ export const access = async (h) => {
     equal((await h.raw("GET", path, undefined, { authorization: `Bearer ${ro}` })).status, 403, `${path} with a read-only token`);
     equal((await h.raw("GET", path, undefined, { authorization: `Bearer ${h.token}` })).status, 200, `${path} with a full token`);
   }
+
+  // A login typed into a repository address stays with those who may change it.
+  const typed = await h.post(`/projects/${p.id}/services`, { name: "typed", config: { source: git("http://me:typed-login-123@127.0.0.1:9/x.git") } });
+  const failed = await h.live(typed, "failed");
+  const shown = [await h.call("GET", `/services/${typed.id}`, undefined, ro), await h.call("GET", `/projects/${p.id}`, undefined, ro), await h.call("GET", "/services", undefined, ro), failed, await h.logText(failed.id)];
+  check(!JSON.stringify(shown).includes("typed-login-123"), "a read-only token and the log do not see the login");
+  equal((await h.get(`/services/${typed.id}`)).config.source.url, "http://me:typed-login-123@127.0.0.1:9/x.git", "those who can edit it do");
 
   // Source that links to Hosty's own files is refused before anything reads it.
   await forge(async (f) => {

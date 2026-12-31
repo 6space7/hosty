@@ -197,6 +197,38 @@ pub async fn write_new(path: &Path, text: &str) -> Result<()> {
     Ok(())
 }
 
+/// Clears what our own BuildKit has not used for `age`. Does nothing where there is none.
+pub async fn prune_builder(ctx: &Ctx, docker: &Docker, age: &str) {
+    let name = builder(ctx, docker);
+    let run = |args: &[&str]| {
+        let mut cmd = ctx.docker_cli(docker);
+        cmd.args(args).kill_on_drop(true);
+        async move { cmd.output().await.is_ok_and(|o| o.status.success()) }
+    };
+    // A build holds this for reading, so the builder is not stopped under one that starts now.
+    let held = BUILDER.read().await;
+    // Starts it too: between builds it is stopped, and a stopped builder cannot be pruned.
+    if !run(&["buildx", "inspect", "--bootstrap", &name]).await {
+        return;
+    }
+    let until = format!("until={age}");
+    let prune = [
+        "buildx",
+        "prune",
+        "--builder",
+        &name,
+        "--all",
+        "--force",
+        "--filter",
+        &until,
+    ];
+    if !run(&prune).await {
+        tracing::warn!("could not clear the cache of the builder {name}");
+    }
+    drop(held);
+    release_builder(ctx, docker, false).await;
+}
+
 /// Application variables that may be handed to build tools running on the control plane. Names that
 /// would redirect or hijack those tools themselves are left out.
 pub fn passthrough(env: &Env) -> impl Iterator<Item = (&String, &String)> {

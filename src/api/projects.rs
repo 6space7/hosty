@@ -13,13 +13,13 @@ pub fn find(ctx: &Ctx, id: &str) -> ApiResult<Project> {
         .ok_or_else(|| not_found("Project"))
 }
 
-fn view(ctx: &Ctx, p: &Project) -> ApiResult<Value> {
+fn view(ctx: &Ctx, p: &Project, auth: &Auth) -> ApiResult<Value> {
     let services: Vec<Service> =
         ctx.db.all("SELECT * FROM services WHERE project_id=?1 AND desired_state<>'deleting' ORDER BY created_at", [&p.id])?;
     let mut v = json!(p);
     v["services"] = services
         .iter()
-        .map(|s| super::services::view(ctx, s))
+        .map(|s| super::services::view_for(ctx, s, auth))
         .collect::<ApiResult<Vec<_>>>()?
         .into();
     v["deleting"] = ctx
@@ -39,14 +39,18 @@ pub async fn list(State(ctx): State<Ctx>, Extension(auth): Extension<Auth>) -> A
         projects
             .iter()
             .filter(|p| !hidden.contains(&p.id))
-            .map(|p| view(&ctx, p))
+            .map(|p| view(&ctx, p, &auth))
             .collect::<ApiResult<Vec<_>>>()?
             .into(),
     ))
 }
 
-pub async fn get_one(State(ctx): State<Ctx>, Path(id): Path<String>) -> ApiResult {
-    Ok(Json(view(&ctx, &find(&ctx, &id)?)?))
+pub async fn get_one(
+    State(ctx): State<Ctx>,
+    Extension(auth): Extension<Auth>,
+    Path(id): Path<String>,
+) -> ApiResult {
+    Ok(Json(view(&ctx, &find(&ctx, &id)?, &auth)?))
 }
 
 #[derive(Deserialize)]
@@ -99,7 +103,7 @@ pub async fn create(
         None,
     );
     ctx.emit("project", Some(&id), None, None);
-    get_one(State(ctx), Path(id)).await
+    get_one(State(ctx), Extension(auth), Path(id)).await
 }
 
 pub async fn update(
@@ -131,7 +135,7 @@ pub async fn update(
         [&p.id, &name, b.description.unwrap_or(p.description).trim()],
     )?;
     ctx.emit("project", Some(&p.id), None, None);
-    get_one(State(ctx), Path(p.id)).await
+    get_one(State(ctx), Extension(auth), Path(p.id)).await
 }
 
 pub async fn remove(

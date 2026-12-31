@@ -122,7 +122,7 @@ async fn clean(ctx: Ctx, server: Server) {
     let docker = ctx.docker(&server);
     match docker.prune_build_cache(Some("24h")).await {
         Ok(freed) => {
-            deploy::build::release_builder(&ctx, &docker, true).await;
+            deploy::build::prune_builder(&ctx, &docker, "24h").await;
             tracing::info!("cleared {} of build cache on {}", size(freed), server.name);
             if freed >= 100_000_000 {
                 let message = format!(

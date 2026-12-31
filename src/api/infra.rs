@@ -37,7 +37,7 @@ pub async fn server(
     v["services"] = services
         .iter()
         .filter(|s| !hidden.contains(&s.project_id))
-        .map(|s| super::services::view(&ctx, s))
+        .map(|s| super::services::view_for(&ctx, s, &auth))
         .collect::<ApiResult<Vec<_>>>()?
         .into();
     Ok(Json(v))
